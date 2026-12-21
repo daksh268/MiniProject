@@ -1,0 +1,223 @@
+import express from 'express';
+import { getDb, logAudit } from '../db.js';
+import { authenticate, authorize } from '../middleware/auth.js';
+import { cleanText, validate, z } from '../middleware/validate.js';
+
+const router = express.Router();
+
+const CATEGORIES = [
+  'Education',
+  'Healthcare',
+  'Relief',
+  'Food & Nutrition',
+  'Clean Water',
+  'Environment',
+  'Community',
+];
+
+const IMAGE_KEYS = ['education', 'healthcare', 'relief', 'food', 'water', 'environment', 'community'];
+
+const campaignSchema = z.object({
+  title: z.string().min(4, 'Title must be at least 4 characters').max(200),
+  category: z.enum(CATEGORIES),
+  description: z.string().min(10, 'Description must be at least 10 characters').max(2000),
+  target_amount: z.coerce.number().positive('Target amount must be greater than zero'),
+  deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Deadline must be YYYY-MM-DD'),
+  status: z.enum(['active', 'paused', 'closed']).optional().default('active'),
+  location: z.string().max(200).optional().default(''),
+  image_key: z.enum(IMAGE_KEYS).optional(),
+});
+
+const statusSchema = z.object({
+  status: z.enum(['active', 'paused', 'closed']),
+});
+
+const updatePostSchema = z.object({
+  title: z.string().min(4).max(200),
+  summary: z.string().min(10).max(2000),
+  amount_deployed: z.coerce.number().min(0).optional().default(0),
+});
+
+function defaultImageKey(category) {
+  const map = {
+    Education: 'education',
+    Healthcare: 'healthcare',
+    Relief: 'relief',
+    'Food & Nutrition': 'food',
+    'Clean Water': 'water',
+    Environment: 'environment',
+    Community: 'community',
+  };
+  return map[category] || 'community';
+}
+
+// Create campaign (Admin only — FR-2.1)
+router.post('/', authenticate, authorize('admin'), validate(campaignSchema), (req, res) => {
+  const db = getDb();
+  const d = req.validated;
+  const imgKey = d.image_key || defaultImageKey(d.category);
+
+  const info = db
+    .prepare(
+      `INSERT INTO campaigns (title, category, description, target_amount, deadline, status, location, image_key, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      cleanText(d.title),
+      d.category,
+      cleanText(d.description),
+      d.target_amount,
+      d.deadline,
+      d.status,
+      cleanText(d.location),
+      imgKey,
+      req.user.id
+    );
+
+  const campaign = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(info.lastInsertRowid);
+  logAudit({
+    userId: req.user.id,
+    userRole: req.user.role,
+    action: 'CAMPAIGN_CREATED',
+    entityType: 'campaign',
+    entityId: campaign.id,
+    details: `Created campaign "${campaign.title}" (goal ${campaign.target_amount})`,
+  });
+  res.status(201).json({ campaign });
+});
+
+// Update campaign (Admin only — FR-2.1)
+router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), (req, res) => {
+  const db = getDb();
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Campaign not found.' });
+
+  const d = req.validated;
+  const imgKey = d.image_key || defaultImageKey(d.category);
+
+  db.prepare(
+    `UPDATE campaigns
+     SET title = ?, category = ?, description = ?, target_amount = ?, deadline = ?,
+         status = ?, location = ?, image_key = ?, updated_at = datetime('now')
+     WHERE id = ?`
+  ).run(
+    cleanText(d.title),
+    d.category,
+    cleanText(d.description),
+    d.target_amount,
+    d.deadline,
+    d.status,
+    cleanText(d.location),
+    imgKey,
+    id
+  );
+
+  const campaign = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+  logAudit({
+    userId: req.user.id,
+    userRole: req.user.role,
+    action: 'CAMPAIGN_UPDATED',
+    entityType: 'campaign',
+    entityId: id,
+    details: `Updated campaign "${campaign.title}"`,
+  });
+  res.json({ campaign });
+});
+
+// Quick status toggle: active / paused / closed (Admin only — FR-2.1)
+router.patch('/:id/status', authenticate, authorize('admin'), validate(statusSchema), (req, res) => {
+  const db = getDb();
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, title FROM campaigns WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Campaign not found.' });
+
+  db.prepare(`UPDATE campaigns SET status = ?, updated_at = datetime('now') WHERE id = ?`).run(
+    req.validated.status,
+    id
+  );
+  const campaign = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+
+  logAudit({
+    userId: req.user.id,
+    userRole: req.user.role,
+    action: 'CAMPAIGN_STATUS_CHANGED',
+    entityType: 'campaign',
+    entityId: id,
+    details: `Campaign "${existing.title}" marked ${req.validated.status}`,
+  });
+  res.json({ campaign });
+});
+
+// Post public fund utilization update for a campaign (Admin / Staff)
+router.post(
+  '/:id/updates',
+  authenticate,
+  authorize('admin', 'staff'),
+  validate(updatePostSchema),
+  (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT id, title FROM campaigns WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Campaign not found.' });
+
+    const info = db
+      .prepare(
+        `INSERT INTO campaign_updates (campaign_id, title, summary, amount_deployed, posted_by)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        cleanText(req.validated.title),
+        cleanText(req.validated.summary),
+        req.validated.amount_deployed,
+        req.user.id
+      );
+
+    const update = db
+      .prepare('SELECT * FROM campaign_updates WHERE id = ?')
+      .get(info.lastInsertRowid);
+
+    logAudit({
+      userId: req.user.id,
+      userRole: req.user.role,
+      action: 'IMPACT_UPDATE_POSTED',
+      entityType: 'campaign_update',
+      entityId: update.id,
+      details: `Posted impact update for campaign "${existing.title}"`,
+    });
+
+    res.status(201).json({ update });
+  }
+);
+
+// Delete campaign only if no donations are linked (protects financial ledger traceability)
+router.delete('/:id', authenticate, authorize('admin'), (req, res) => {
+  const db = getDb();
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, title FROM campaigns WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Campaign not found.' });
+
+  const donationCount = db
+    .prepare('SELECT COUNT(*) AS cnt FROM donations WHERE campaign_id = ?')
+    .get(id).cnt;
+  if (donationCount > 0) {
+    return res.status(409).json({
+      error:
+        'Cannot delete a campaign that has confirmed donations. Please close or pause it instead to preserve audit traceability.',
+    });
+  }
+
+  db.prepare('DELETE FROM campaigns WHERE id = ?').run(id);
+  logAudit({
+    userId: req.user.id,
+    userRole: req.user.role,
+    action: 'CAMPAIGN_DELETED',
+    entityType: 'campaign',
+    entityId: id,
+    details: `Deleted campaign "${existing.title}" (no linked donations)`,
+  });
+  res.json({ message: 'Campaign deleted.' });
+});
+
+export default router;

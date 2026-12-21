@@ -1,0 +1,205 @@
+import React, { useEffect, useState } from 'react';
+import { Heart, Lock, ShieldCheck } from 'lucide-react';
+import Modal from './Modal.jsx';
+import { apiFetch } from '../lib/api.js';
+import { formatINR } from '../lib/format.js';
+
+const PRESET_AMOUNTS = [500, 1500, 5000, 10000, 25000];
+
+export default function DonateModal({ open, onClose, campaigns = [], initialCampaignId = '', onSuccess }) {
+  const [campaignId, setCampaignId] = useState(initialCampaignId ? String(initialCampaignId) : '');
+  const [amount, setAmount] = useState('1500');
+  const [donationType, setDonationType] = useState('one-time');
+  const [paymentMethod, setPaymentMethod] = useState('UPI');
+  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [note, setNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setCampaignId(initialCampaignId ? String(initialCampaignId) : '');
+      setError('');
+    }
+  }, [open, initialCampaignId]);
+
+  const activeCampaigns = campaigns.filter((c) => c.status === 'active');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    const numAmount = Number(amount);
+    if (!Number.isFinite(numAmount) || numAmount < 10) {
+      setError('Please enter a valid donation amount (minimum ₹10).');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await apiFetch('/donations', {
+        method: 'POST',
+        body: {
+          campaign_id: campaignId ? Number(campaignId) : null,
+          amount: numAmount,
+          donation_type: donationType,
+          payment_method: paymentMethod,
+          is_anonymous: isAnonymous,
+          note,
+        },
+      });
+      onSuccess?.(res);
+      onClose?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Make a Tax-Deductible Donation"
+      subtitle="Confirmed entries generate a unique Transaction ID & downloadable 80G receipt."
+      size="md"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
+            {error}
+          </div>
+        )}
+
+        <div>
+          <label className="label-text">Fund Allocation</label>
+          <select
+            className="input-field"
+            value={campaignId}
+            onChange={(e) => setCampaignId(e.target.value)}
+          >
+            <option value="">General NGO Fund (Where Needed Most)</option>
+            {activeCampaigns.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title} ({c.category})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="label-text">Donation Frequency</label>
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { id: 'one-time', label: 'One-Time' },
+              { id: 'monthly', label: 'Monthly' },
+              { id: 'quarterly', label: 'Quarterly' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setDonationType(opt.id)}
+                className={`rounded-xl border px-3 py-2 text-sm font-semibold transition-all ${
+                  donationType === opt.id
+                    ? 'border-brand-700 bg-brand-700 text-white'
+                    : 'border-line bg-white text-ink hover:border-brand-300'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="label-text">Amount (INR ₹)</label>
+          <div className="mb-2 flex flex-wrap gap-2">
+            {PRESET_AMOUNTS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setAmount(String(preset))}
+                className={`rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
+                  Number(amount) === preset
+                    ? 'border-warm-500 bg-warm-50 text-warm-700'
+                    : 'border-line bg-canvas text-muted hover:text-ink'
+                }`}
+              >
+                {formatINR(preset)}
+              </button>
+            ))}
+          </div>
+          <input
+            type="number"
+            min="10"
+            step="1"
+            required
+            className="input-field font-semibold"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder="Enter custom amount"
+          />
+        </div>
+
+        <div>
+          <label className="label-text">Payment Method</label>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {['UPI', 'Card', 'Net Banking', 'Bank Transfer'].map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setPaymentMethod(m)}
+                className={`rounded-xl border px-2 py-2 text-xs font-semibold transition-all ${
+                  paymentMethod === m
+                    ? 'border-brand-700 bg-brand-50 text-brand-900'
+                    : 'border-line bg-white text-muted hover:text-ink'
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="label-text">Optional Dedication / Note</label>
+          <input
+            type="text"
+            maxLength={350}
+            className="input-field"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="e.g., Supporting school kits in Satara"
+          />
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2.5 rounded-xl bg-canvas px-3.5 py-2.5 text-sm text-ink">
+          <input
+            type="checkbox"
+            checked={isAnonymous}
+            onChange={(e) => setIsAnonymous(e.target.checked)}
+            className="h-4 w-4 rounded border-line text-brand-700 focus:ring-brand-600"
+          />
+          <span>Hide my name on the public supporters list (anonymous donation)</span>
+        </label>
+
+        <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+          <span>
+            This portal records simulated confirmed donations in an <strong>immutable financial ledger</strong>{' '}
+            protected by database triggers (SRS Constraint 2.4).
+          </span>
+        </div>
+
+        <button type="submit" disabled={submitting} className="btn-warm w-full py-3 text-sm">
+          <Heart className="h-4 w-4" />
+          {submitting ? 'Confirming Transaction...' : `Confirm ${formatINR(Number(amount || 0))} Donation`}
+        </button>
+
+        <p className="flex items-center justify-center gap-1 text-[11px] text-muted">
+          <Lock className="h-3 w-3" /> Encrypted session • Instant automated tax receipt
+        </p>
+      </form>
+    </Modal>
+  );
+}
