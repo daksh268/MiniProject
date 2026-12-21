@@ -1,14 +1,16 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+export const IS_VERCEL = Boolean(process.env.VERCEL);
 export const ROOT_DIR = path.resolve(__dirname, '..');
-export const DATA_DIR = path.join(__dirname, 'data');
-export const BACKUPS_DIR = path.join(__dirname, 'backups');
+export const DATA_DIR = IS_VERCEL ? path.join(os.tmpdir(), 'vts-ngo-data') : path.join(__dirname, 'data');
+export const BACKUPS_DIR = IS_VERCEL ? path.join(os.tmpdir(), 'vts-ngo-backups') : path.join(__dirname, 'backups');
 export const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'sevabridge.sqlite');
 export const DIST_DIR = path.join(ROOT_DIR, 'dist');
 
@@ -16,10 +18,17 @@ export const DIST_DIR = path.join(ROOT_DIR, 'dist');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BACKUPS_DIR, { recursive: true });
 
-// Load or persist a stable local dev JWT secret if none is provided via env
+// Load or persist a stable JWT secret (set JWT_SECRET in env for production!)
 const secretFile = path.join(DATA_DIR, '.jwt-secret');
 function resolveJwtSecret() {
   if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (IS_VERCEL) {
+    // Stable fallback across serverless instances if JWT_SECRET is not configured yet
+    return crypto
+      .createHash('sha256')
+      .update(`vts-ngo-fallback:${process.env.VERCEL_PROJECT_ID || process.env.VERCEL_URL || 'default'}`)
+      .digest('hex');
+  }
   if (fs.existsSync(secretFile)) return fs.readFileSync(secretFile, 'utf8').trim();
   const generated = crypto.randomBytes(48).toString('hex');
   fs.writeFileSync(secretFile, generated, { mode: 0o600 });

@@ -7,7 +7,8 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 
-import { CONFIG, DIST_DIR } from './config.js';
+import { fileURLToPath } from 'node:url';
+import { CONFIG, DIST_DIR, IS_VERCEL } from './config.js';
 import { initDb, startAutomatedBackups } from './db.js';
 import { seedIfEmpty } from './seed.js';
 
@@ -24,7 +25,9 @@ import adminRoutes from './routes/admin.js';
 // Initialize SQLite database, triggers, indexes, demo seed data, and automated backups
 initDb();
 seedIfEmpty();
-startAutomatedBackups();
+if (!IS_VERCEL) {
+  startAutomatedBackups();
+}
 
 const app = express();
 app.set('trust proxy', 1);
@@ -83,8 +86,8 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
 });
 
-// Serve production Vite build when present
-if (fs.existsSync(DIST_DIR)) {
+// Serve production Vite build when present (local production mode; Vercel serves dist/ via CDN)
+if (!IS_VERCEL && fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get('*', (_req, res) => {
     res.sendFile(path.join(DIST_DIR, 'index.html'));
@@ -102,24 +105,31 @@ app.use((err, _req, res, _next) => {
   });
 });
 
-// Optional native HTTPS/TLS server when certs are provided (NFR 4.1)
-const useHttps =
-  CONFIG.sslKeyPath &&
-  CONFIG.sslCertPath &&
-  fs.existsSync(CONFIG.sslKeyPath) &&
-  fs.existsSync(CONFIG.sslCertPath);
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
-const server = useHttps
-  ? https.createServer(
-      {
-        key: fs.readFileSync(CONFIG.sslKeyPath),
-        cert: fs.readFileSync(CONFIG.sslCertPath),
-      },
-      app
-    )
-  : http.createServer(app);
+if (!IS_VERCEL && isDirectRun) {
+  // Optional native HTTPS/TLS server when certs are provided (NFR 4.1)
+  const useHttps =
+    CONFIG.sslKeyPath &&
+    CONFIG.sslCertPath &&
+    fs.existsSync(CONFIG.sslKeyPath) &&
+    fs.existsSync(CONFIG.sslCertPath);
 
-server.listen(CONFIG.port, () => {
-  const proto = useHttps ? 'https' : 'http';
-  console.log(`VTS NGO Management server running at ${proto}://localhost:${CONFIG.port}`);
-});
+  const server = useHttps
+    ? https.createServer(
+        {
+          key: fs.readFileSync(CONFIG.sslKeyPath),
+          cert: fs.readFileSync(CONFIG.sslCertPath),
+        },
+        app
+      )
+    : http.createServer(app);
+
+  server.listen(CONFIG.port, () => {
+    const proto = useHttps ? 'https' : 'http';
+    console.log(`VTS NGO Management server running at ${proto}://localhost:${CONFIG.port}`);
+  });
+}
+
+export default app;
