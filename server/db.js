@@ -212,6 +212,19 @@ export function initDb() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- One-Time Passcodes for Email / Mobile Login & Signup (hashed via bcrypt)
+    CREATE TABLE IF NOT EXISTS otp_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      identifier TEXT NOT NULL,
+      channel TEXT NOT NULL CHECK(channel IN ('email', 'mobile')),
+      purpose TEXT NOT NULL CHECK(purpose IN ('login', 'register')),
+      code_hash TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      consumed_at TEXT,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     -- Indexes for fast <2s dashboard queries (NFR 4.2)
     CREATE INDEX IF NOT EXISTS idx_donations_donor ON donations(donor_id);
     CREATE INDEX IF NOT EXISTS idx_donations_campaign ON donations(campaign_id);
@@ -224,6 +237,7 @@ export function initDb() {
     CREATE INDEX IF NOT EXISTS idx_reg_volunteer ON event_registrations(volunteer_id);
     CREATE INDEX IF NOT EXISTS idx_campaigns_status ON campaigns(status);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_otp_identifier ON otp_codes(identifier, purpose);
   `);
 
   // Safe idempotent column migrations for existing databases

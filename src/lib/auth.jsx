@@ -49,13 +49,52 @@ export function AuthProvider({ children }) {
     return res.user;
   };
 
+  const sendOtp = async (identifier, purpose) => {
+    return apiFetch('/auth/otp/send', {
+      method: 'POST',
+      body: { identifier, purpose },
+    });
+  };
+
+  const loginWithOtp = async (identifier, code) => {
+    const res = await apiFetch('/auth/otp/verify-login', {
+      method: 'POST',
+      body: { identifier, code },
+    });
+    setToken(res.token);
+    setUser(res.user);
+    return res.user;
+  };
+
+  const registerWithOtp = async (payload) => {
+    const res = await apiFetch('/auth/otp/verify-register', {
+      method: 'POST',
+      body: payload,
+    });
+    setToken(res.token);
+    setUser(res.user);
+    return res.user;
+  };
+
   const logout = () => {
     setToken(null);
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        login,
+        register,
+        sendOtp,
+        loginWithOtp,
+        registerWithOtp,
+        logout,
+        refreshUser,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

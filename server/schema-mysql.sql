@@ -186,3 +186,16 @@ CREATE TABLE audit_logs (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
+
+CREATE TABLE otp_codes (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  identifier VARCHAR(180) NOT NULL,
+  channel ENUM('email', 'mobile') NOT NULL,
+  purpose ENUM('login', 'register') NOT NULL,
+  code_hash VARCHAR(255) NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  consumed_at TIMESTAMP NULL,
+  expires_at TIMESTAMP NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_otp_identifier (identifier, purpose)
+);

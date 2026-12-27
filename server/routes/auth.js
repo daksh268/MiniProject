@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import { getDb, logAudit } from '../db.js';
+import { deliverOtp, maskTarget, normalizePhoneKey, parseIdentifier } from '../lib/otpDelivery.js';
 import { authenticate, signToken } from '../middleware/auth.js';
 import { cleanText, validate, z } from '../middleware/validate.js';
 
@@ -37,6 +39,89 @@ const changePasswordSchema = z.object({
     .regex(/[A-Za-z]/, 'Password must contain a letter')
     .regex(/[0-9]/, 'Password must contain a number'),
 });
+
+const otpSendSchema = z.object({
+  identifier: z.string().min(3, 'Enter a valid email address or mobile number').max(180),
+  purpose: z.enum(['login', 'register']),
+});
+
+const otpVerifyLoginSchema = z.object({
+  identifier: z.string().min(3).max(180),
+  code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit OTP code'),
+});
+
+const otpVerifyRegisterSchema = z.object({
+  identifier: z.string().min(3).max(180),
+  code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit OTP code'),
+  name: z.string().min(2, 'Full name is required').max(120),
+  role: z.enum(['donor', 'volunteer']),
+  email: z.string().max(180).optional().default(''),
+  phone: z.string().max(30).optional().default(''),
+  skills: z.string().max(400).optional().default(''),
+  availability: z.string().max(200).optional().default(''),
+  interests: z.string().max(300).optional().default(''),
+  bio: z.string().max(600).optional().default(''),
+});
+
+function findUserByIdentifier(db, parsed) {
+  if (parsed.channel === 'email') {
+    return db.prepare('SELECT * FROM users WHERE email = ?').get(parsed.normalized);
+  }
+  const rows = db.prepare(`SELECT * FROM users WHERE phone != ''`).all();
+  return rows.find((u) => normalizePhoneKey(u.phone) === parsed.matchKey) || null;
+}
+
+function findUserByPhone(db, rawPhone) {
+  const key = normalizePhoneKey(rawPhone);
+  if (!key || key.length < 10) return null;
+  const rows = db.prepare(`SELECT * FROM users WHERE phone != ''`).all();
+  return rows.find((u) => normalizePhoneKey(u.phone) === key) || null;
+}
+
+function verifyOtpOrThrow(db, { identifier, purpose, code }) {
+  const row = db
+    .prepare(
+      `SELECT * FROM otp_codes
+       WHERE identifier = ? AND purpose = ? AND consumed_at IS NULL
+       ORDER BY id DESC
+       LIMIT 1`
+    )
+    .get(identifier, purpose);
+
+  if (!row) {
+    const err = new Error('No active OTP found. Please request a new OTP.');
+    err.status = 400;
+    throw err;
+  }
+
+  const expiresAt = new Date(row.expires_at.replace(' ', 'T') + 'Z').getTime();
+  if (Date.now() > expiresAt) {
+    const err = new Error('This OTP has expired. Please request a new code.');
+    err.status = 400;
+    throw err;
+  }
+
+  if (row.attempts >= 5) {
+    const err = new Error('Too many incorrect attempts. Please request a new OTP.');
+    err.status = 429;
+    throw err;
+  }
+
+  const match = bcrypt.compareSync(code, row.code_hash);
+  if (!match) {
+    db.prepare('UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?').run(row.id);
+    const remaining = Math.max(0, 4 - row.attempts);
+    const err = new Error(
+      remaining > 0
+        ? `Incorrect OTP. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+        : 'Incorrect OTP. Maximum attempts reached — please request a new code.'
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  db.prepare(`UPDATE otp_codes SET consumed_at = datetime('now') WHERE id = ?`).run(row.id);
+}
 
 // Public registration (only donor & volunteer allowed; admin/staff accounts are strictly admin-provisioned)
 router.post('/register', validate(registerSchema), (req, res) => {
@@ -181,6 +266,256 @@ router.post('/change-password', authenticate, validate(changePasswordSchema), (r
   });
 
   res.json({ message: 'Password updated successfully.' });
+});
+
+// Send 6-digit OTP to email or mobile number for Login or Sign Up
+router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
+  const db = getDb();
+  const { identifier, purpose } = req.validated;
+  const parsed = parseIdentifier(identifier);
+  if (!parsed) {
+    return res.status(400).json({
+      error: 'Please enter a valid email address or 10-digit mobile number.',
+    });
+  }
+
+  const lookupKey = parsed.channel === 'email' ? parsed.normalized : parsed.matchKey;
+  const existingUser = findUserByIdentifier(db, parsed);
+
+  if (purpose === 'login') {
+    if (!existingUser) {
+      return res.status(404).json({
+        error: `No account found for this ${parsed.channel === 'email' ? 'email' : 'mobile number'}. Please sign up first.`,
+      });
+    }
+    if (existingUser.status !== 'active') {
+      return res.status(403).json({
+        error: 'This account has been suspended. Please contact the administrator.',
+      });
+    }
+  } else if (existingUser) {
+    return res.status(409).json({
+      error: `An account already exists with this ${parsed.channel === 'email' ? 'email' : 'mobile number'}. Please log in instead.`,
+    });
+  }
+
+  // Enforce 30-second resend cooldown per identifier
+  const recent = db
+    .prepare(
+      `SELECT created_at FROM otp_codes
+       WHERE identifier = ? AND purpose = ?
+       ORDER BY id DESC LIMIT 1`
+    )
+    .get(lookupKey, purpose);
+
+  if (recent) {
+    const elapsedSec = Math.floor(
+      (Date.now() - new Date(recent.created_at.replace(' ', 'T') + 'Z').getTime()) / 1000
+    );
+    if (elapsedSec >= 0 && elapsedSec < 30) {
+      return res.status(429).json({
+        error: `Please wait ${30 - elapsedSec} seconds before requesting another OTP.`,
+        retryAfter: 30 - elapsedSec,
+      });
+    }
+  }
+
+  // Invalidate prior unconsumed OTPs for this identifier & purpose
+  db.prepare(
+    `UPDATE otp_codes SET consumed_at = datetime('now')
+     WHERE identifier = ? AND purpose = ? AND consumed_at IS NULL`
+  ).run(lookupKey, purpose);
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const codeHash = bcrypt.hashSync(code, 8);
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+
+  db.prepare(
+    `INSERT INTO otp_codes (identifier, channel, purpose, code_hash, expires_at)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(lookupKey, parsed.channel, purpose, codeHash, expiresAt);
+
+  try {
+    const delivery = await deliverOtp({
+      channel: parsed.channel,
+      normalized: parsed.normalized,
+      code,
+      purpose,
+    });
+
+    logAudit({
+      userId: existingUser?.id || null,
+      userRole: existingUser?.role || null,
+      action: 'OTP_SENT',
+      entityType: 'auth',
+      entityId: maskTarget(parsed.channel, parsed.normalized),
+      details: `${purpose} OTP sent via ${delivery.provider}`,
+    });
+
+    res.json({
+      sent: true,
+      channel: parsed.channel,
+      maskedTarget: maskTarget(parsed.channel, parsed.normalized),
+      expiresInSeconds: 300,
+      cooldownSeconds: 30,
+      deliveryMode: delivery.deliveryMode,
+      provider: delivery.provider,
+      ...(delivery.deliveryMode === 'demo' ? { demoOtp: code } : {}),
+    });
+  } catch (err) {
+    console.error('OTP delivery failed:', err.message);
+    res.status(502).json({ error: err.message || 'Could not deliver OTP right now. Please try again.' });
+  }
+});
+
+// Verify OTP and sign in
+router.post('/otp/verify-login', validate(otpVerifyLoginSchema), (req, res) => {
+  const db = getDb();
+  const parsed = parseIdentifier(req.validated.identifier);
+  if (!parsed) {
+    return res.status(400).json({ error: 'Invalid email address or mobile number.' });
+  }
+
+  const lookupKey = parsed.channel === 'email' ? parsed.normalized : parsed.matchKey;
+  const userRow = findUserByIdentifier(db, parsed);
+  if (!userRow) {
+    return res.status(404).json({ error: 'Account not found.' });
+  }
+  if (userRow.status !== 'active') {
+    return res.status(403).json({ error: 'This account has been suspended.' });
+  }
+
+  try {
+    verifyOtpOrThrow(db, { identifier: lookupKey, purpose: 'login', code: req.validated.code });
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
+
+  const user = {
+    id: userRow.id,
+    name: userRow.name,
+    email: userRow.email,
+    role: userRow.role,
+    phone: userRow.phone,
+    status: userRow.status,
+    created_at: userRow.created_at,
+  };
+  const volunteerProfile =
+    user.role === 'volunteer'
+      ? db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
+      : null;
+
+  logAudit({
+    userId: user.id,
+    userRole: user.role,
+    action: 'USER_LOGIN_OTP',
+    entityType: 'user',
+    entityId: user.id,
+    details: `${user.email} signed in via ${parsed.channel} OTP`,
+  });
+
+  const token = signToken(user);
+  res.json({ token, user: { ...user, volunteerProfile } });
+});
+
+// Verify OTP and create new Donor or Volunteer account
+router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res) => {
+  const db = getDb();
+  const d = req.validated;
+  const parsed = parseIdentifier(d.identifier);
+  if (!parsed) {
+    return res.status(400).json({ error: 'Invalid email address or mobile number.' });
+  }
+
+  const lookupKey = parsed.channel === 'email' ? parsed.normalized : parsed.matchKey;
+  const existing = findUserByIdentifier(db, parsed);
+  if (existing) {
+    return res.status(409).json({ error: 'An account already exists for this email/mobile.' });
+  }
+
+  // Optional secondary email/phone validation
+  let emailValue = '';
+  let phoneValue = '';
+  if (parsed.channel === 'email') {
+    emailValue = parsed.normalized;
+    phoneValue = cleanText(d.phone);
+    if (phoneValue && findUserByPhone(db, phoneValue)) {
+      return res.status(409).json({ error: 'That mobile number is already linked to another account.' });
+    }
+  } else {
+    phoneValue = cleanText(parsed.display);
+    const optEmail = String(d.email || '').trim().toLowerCase();
+    if (optEmail) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(optEmail)) {
+        return res.status(400).json({ error: 'Please enter a valid optional email address.' });
+      }
+      if (db.prepare('SELECT id FROM users WHERE email = ?').get(optEmail)) {
+        return res.status(409).json({ error: 'An account with this email already exists.' });
+      }
+      emailValue = optEmail;
+    } else {
+      // Unique placeholder so existing receipt/table queries work cleanly for mobile-only signups
+      emailValue = `${parsed.matchKey}@mobile.vtsngo.local`;
+    }
+  }
+
+  try {
+    verifyOtpOrThrow(db, { identifier: lookupKey, purpose: 'register', code: d.code });
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
+
+  // Random unguessable password hash for OTP-only accounts (user can always set/use OTP)
+  const randomPasswordHash = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 10);
+
+  db.exec('BEGIN IMMEDIATE');
+  let userId;
+  try {
+    const result = db
+      .prepare(
+        `INSERT INTO users (name, email, password_hash, role, phone)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(cleanText(d.name), emailValue, randomPasswordHash, d.role, phoneValue);
+    userId = Number(result.lastInsertRowid);
+
+    if (d.role === 'volunteer') {
+      db.prepare(
+        `INSERT INTO volunteer_profiles (user_id, skills, availability, interests, bio, approval_status)
+         VALUES (?, ?, ?, ?, ?, 'pending')`
+      ).run(
+        userId,
+        cleanText(d.skills),
+        cleanText(d.availability),
+        cleanText(d.interests),
+        cleanText(d.bio)
+      );
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const user = db
+    .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE id = ?')
+    .get(userId);
+  const volunteerProfile =
+    user.role === 'volunteer'
+      ? db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
+      : null;
+
+  logAudit({
+    userId: user.id,
+    userRole: user.role,
+    action: 'USER_REGISTERED_OTP',
+    entityType: 'user',
+    entityId: user.id,
+    details: `${user.role} account created via ${parsed.channel} OTP`,
+  });
+
+  const token = signToken(user);
+  res.status(201).json({ token, user: { ...user, volunteerProfile } });
 });
 
 export default router;
