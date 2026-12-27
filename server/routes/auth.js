@@ -57,6 +57,7 @@ const otpVerifyRegisterSchema = z.object({
   role: z.enum(['donor', 'volunteer']),
   email: z.string().max(180).optional().default(''),
   phone: z.string().max(30).optional().default(''),
+  password: z.string().max(100).optional().default(''),
   skills: z.string().max(400).optional().default(''),
   availability: z.string().max(200).optional().default(''),
   interests: z.string().max(300).optional().default(''),
@@ -465,8 +466,16 @@ router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res
     return res.status(err.status || 400).json({ error: err.message });
   }
 
-  // Random unguessable password hash for OTP-only accounts (user can always set/use OTP)
-  const randomPasswordHash = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 10);
+  // Use chosen password if provided during OTP signup; otherwise assign random unguessable hash
+  const chosenPassword = String(d.password || '');
+  if (chosenPassword) {
+    if (chosenPassword.length < 8 || !/[A-Za-z]/.test(chosenPassword) || !/[0-9]/.test(chosenPassword)) {
+      return res.status(400).json({
+        error: 'Password must be at least 8 characters and include both letters and numbers.',
+      });
+    }
+  }
+  const passwordHash = bcrypt.hashSync(chosenPassword || crypto.randomBytes(24).toString('hex'), 10);
 
   db.exec('BEGIN IMMEDIATE');
   let userId;
@@ -476,7 +485,7 @@ router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res
         `INSERT INTO users (name, email, password_hash, role, phone)
          VALUES (?, ?, ?, ?, ?)`
       )
-      .run(cleanText(d.name), emailValue, randomPasswordHash, d.role, phoneValue);
+      .run(cleanText(d.name), emailValue, passwordHash, d.role, phoneValue);
     userId = Number(result.lastInsertRowid);
 
     if (d.role === 'volunteer') {

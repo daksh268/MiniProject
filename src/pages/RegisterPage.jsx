@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, HandHeart, KeyRound, Lock, Mail, Smartphone, Users } from 'lucide-react';
+import { CheckCircle2, HandHeart, Smartphone, Users } from 'lucide-react';
 import BrandLogo from '../components/BrandLogo.jsx';
 import { roleHomePath, useAuth } from '../lib/auth.jsx';
 
@@ -10,17 +10,15 @@ export default function RegisterPage() {
   const { register, sendOtp, registerWithOtp } = useAuth();
   const navigate = useNavigate();
 
-  const [mode, setMode] = useState('otp'); // 'otp' | 'password'
   const [role, setRole] = useState(initialRole);
-  const [identifier, setIdentifier] = useState(''); // primary email OR mobile for OTP signup
   const [otpSent, setOtpSent] = useState(null);
   const [otpCode, setOtpCode] = useState('');
   const [cooldown, setCooldown] = useState(0);
 
   const [form, setForm] = useState({
     name: '',
-    email: '',
     phone: '',
+    email: '',
     password: '',
     skills: '',
     availability: '',
@@ -28,6 +26,7 @@ export default function RegisterPage() {
     bio: '',
   });
   const [error, setError] = useState('');
+  const [sendingOtp, setSendingOtp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -38,34 +37,16 @@ export default function RegisterPage() {
     return () => clearTimeout(t);
   }, [cooldown]);
 
-  const handlePasswordRegister = async (e) => {
-    e.preventDefault();
+  const handleSendOtp = async () => {
     setError('');
-    setSubmitting(true);
-    try {
-      const user = await register({ ...form, role });
-      navigate(roleHomePath(user.role), { replace: true });
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSendOtp = async (e) => {
-    e?.preventDefault();
-    setError('');
-    if (!form.name.trim() || form.name.trim().length < 2) {
-      setError('Please enter your full name.');
+    const target = form.phone.trim();
+    if (!target) {
+      setError('Please enter your mobile number first to receive the OTP.');
       return;
     }
-    if (!identifier.trim()) {
-      setError('Enter your email address or 10-digit mobile number.');
-      return;
-    }
-    setSubmitting(true);
+    setSendingOtp(true);
     try {
-      const res = await sendOtp(identifier.trim(), 'register');
+      const res = await sendOtp(target, 'register');
       setOtpSent(res);
       setOtpCode('');
       setCooldown(res.cooldownSeconds || 30);
@@ -73,37 +54,50 @@ export default function RegisterPage() {
       setError(err.message);
       if (err.data?.retryAfter) setCooldown(err.data.retryAfter);
     } finally {
-      setSubmitting(false);
+      setSendingOtp(false);
     }
   };
 
-  const handleVerifyAndRegister = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      const isEmailPrimary = identifier.includes('@');
-      const user = await registerWithOtp({
-        identifier: identifier.trim(),
-        code: otpCode.trim(),
-        name: form.name.trim(),
-        role,
-        email: isEmailPrimary ? '' : form.email.trim(),
-        phone: isEmailPrimary ? form.phone.trim() : '',
-        skills: form.skills,
-        availability: form.availability,
-        interests: form.interests,
-        bio: form.bio,
-      });
-      navigate(roleHomePath(user.role), { replace: true });
+      if (otpSent) {
+        if (otpCode.trim().length !== 6) {
+          setError('Please enter the 6-digit OTP sent to your mobile number.');
+          setSubmitting(false);
+          return;
+        }
+        const user = await registerWithOtp({
+          identifier: form.phone.trim(),
+          code: otpCode.trim(),
+          name: form.name.trim(),
+          role,
+          email: form.email.trim(),
+          password: form.password,
+          skills: form.skills,
+          availability: form.availability,
+          interests: form.interests,
+          bio: form.bio,
+        });
+        navigate(roleHomePath(user.role), { replace: true });
+      } else {
+        // Fallback password signup when user enters Email + Password without OTP
+        if (!form.email.trim() || !form.password) {
+          setError('Please click "Send OTP" to verify your mobile number, or provide both Email and Password.');
+          setSubmitting(false);
+          return;
+        }
+        const user = await register({ ...form, role });
+        navigate(roleHomePath(user.role), { replace: true });
+      }
     } catch (err) {
       setError(err.message);
     } finally {
       setSubmitting(false);
     }
   };
-
-  const isEmailPrimary = identifier.includes('@');
 
   return (
     <div className="min-h-screen bg-canvas px-4 py-10 sm:px-6">
@@ -122,43 +116,14 @@ export default function RegisterPage() {
             Join VTS NGO
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Sign up using an OTP on your mobile number or email. Admin and Staff accounts are provisioned internally.
+            Verify your mobile number with OTP right here, or sign up with email and password on the same page.
           </p>
-
-          {/* Signup Mode Toggle */}
-          <div className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl bg-canvas p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('otp');
-                setError('');
-              }}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-all ${
-                mode === 'otp' ? 'bg-white text-brand-900 shadow-sm' : 'text-muted hover:text-ink'
-              }`}
-            >
-              <KeyRound className="h-3.5 w-3.5" /> OTP (Email / Mobile)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('password');
-                setError('');
-              }}
-              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-all ${
-                mode === 'password' ? 'bg-white text-brand-900 shadow-sm' : 'text-muted hover:text-ink'
-              }`}
-            >
-              <Lock className="h-3.5 w-3.5" /> Password
-            </button>
-          </div>
 
           <div className="mt-5 grid grid-cols-2 gap-3">
             <button
               type="button"
-              disabled={Boolean(otpSent)}
               onClick={() => setRole('donor')}
-              className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all disabled:opacity-70 ${
+              className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all ${
                 role === 'donor'
                   ? 'border-brand-700 bg-brand-50 ring-1 ring-brand-700'
                   : 'border-line bg-white hover:border-brand-300'
@@ -171,9 +136,8 @@ export default function RegisterPage() {
 
             <button
               type="button"
-              disabled={Boolean(otpSent)}
               onClick={() => setRole('volunteer')}
-              className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all disabled:opacity-70 ${
+              className={`flex flex-col items-start rounded-2xl border p-4 text-left transition-all ${
                 role === 'volunteer'
                   ? 'border-brand-700 bg-brand-50 ring-1 ring-brand-700'
                   : 'border-line bg-white hover:border-brand-300'
@@ -191,203 +155,166 @@ export default function RegisterPage() {
             </div>
           )}
 
-          {mode === 'otp' && otpSent ? (
-            <form onSubmit={handleVerifyAndRegister} className="mt-6 space-y-4">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-900">
-                <p className="flex items-center gap-1.5 font-semibold">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                  Verification OTP sent to {otpSent.maskedTarget} ({otpSent.channel === 'email' ? 'Email' : 'Mobile SMS'})
-                </p>
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="reg-name" className="label-text">Full Name</label>
+              <input id="reg-name" required className="input-field" value={form.name} onChange={set('name')} placeholder="Aarav Mehta" />
+            </div>
+
+            {/* Mobile Number + Inline Send OTP */}
+            <div>
+              <label htmlFor="reg-phone" className="label-text">Mobile Number (OTP Verification)</label>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <Smartphone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                  <input
+                    id="reg-phone"
+                    type="tel"
+                    required={Boolean(!form.email.trim())}
+                    className="input-field pl-9"
+                    value={form.phone}
+                    onChange={(e) => {
+                      set('phone')(e);
+                      if (otpSent) {
+                        setOtpSent(null);
+                        setOtpCode('');
+                      }
+                    }}
+                    placeholder="+91 98XXX XXXXX"
+                  />
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setOtpSent(null);
-                    setOtpCode('');
-                    setError('');
-                  }}
-                  className="mt-1 text-[11px] font-semibold text-brand-700 hover:underline"
+                  onClick={handleSendOtp}
+                  disabled={sendingOtp || (Boolean(otpSent) && cooldown > 0)}
+                  className="btn-secondary shrink-0 whitespace-nowrap !px-4 text-xs"
                 >
-                  Edit details or change email/mobile
+                  {sendingOtp
+                    ? 'Sending...'
+                    : otpSent
+                    ? cooldown > 0
+                      ? `Resend (${cooldown}s)`
+                      : 'Resend OTP'
+                    : 'Send OTP'}
                 </button>
               </div>
+            </div>
 
-              {otpSent.demoOtp && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-                  <p className="font-semibold">
-                    Demo Preview Mode (no SMTP / SMS key configured)
-                  </p>
-                  <p className="mt-1">
-                    Your verification OTP is:{' '}
+            {/* Inline OTP Input */}
+            {otpSent && (
+              <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                  OTP sent to {otpSent.maskedTarget} (Mobile SMS)
+                </p>
+
+                {otpSent.demoOtp && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    <span className="font-semibold">Demo Preview (no SMS key set):</span>{' '}
                     <button
                       type="button"
                       onClick={() => setOtpCode(otpSent.demoOtp)}
-                      className="rounded bg-white px-2 py-0.5 font-mono text-sm font-bold tracking-widest text-brand-900 ring-1 ring-amber-300 hover:bg-amber-100"
-                      title="Click to autofill OTP"
+                      className="ml-1 rounded bg-white px-2 py-0.5 font-mono text-sm font-bold tracking-widest text-brand-900 ring-1 ring-amber-300 hover:bg-amber-100"
                     >
                       {otpSent.demoOtp}
                     </button>
                     <span className="ml-1.5 text-[10px] text-amber-800">(click to fill)</span>
-                  </p>
-                </div>
-              )}
+                  </div>
+                )}
 
+                <div>
+                  <label htmlFor="reg-otp" className="label-text">Enter 6-Digit OTP</label>
+                  <input
+                    id="reg-otp"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="\d{6}"
+                    maxLength={6}
+                    required
+                    className="input-field bg-white text-center font-mono text-lg font-bold tracking-[0.4em]"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="••••••"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Email + Password visible on the same page */}
+            <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="register-otp" className="label-text">Enter 6-Digit Verification OTP</label>
+                <label htmlFor="reg-email" className="label-text">
+                  Email Address {otpSent ? '(Optional)' : '(For receipts / password)'}
+                </label>
                 <input
-                  id="register-otp"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="\d{6}"
-                  maxLength={6}
-                  required
-                  autoFocus
-                  className="input-field text-center font-mono text-xl font-bold tracking-[0.4em]"
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="••••••"
+                  id="reg-email"
+                  type="email"
+                  required={!otpSent}
+                  className="input-field"
+                  value={form.email}
+                  onChange={set('email')}
+                  placeholder="you@example.com"
                 />
               </div>
-
-              <button
-                type="submit"
-                disabled={submitting || otpCode.length !== 6}
-                className="btn-primary w-full py-3"
-              >
-                {submitting
-                  ? 'Verifying & Creating Account...'
-                  : role === 'volunteer'
-                  ? 'Verify OTP & Submit Application'
-                  : 'Verify OTP & Create Donor Account'}
-              </button>
-
-              <div className="text-center">
-                <button
-                  type="button"
-                  disabled={cooldown > 0 || submitting}
-                  onClick={handleSendOtp}
-                  className="text-xs font-semibold text-brand-700 hover:underline disabled:cursor-not-allowed disabled:text-muted"
-                >
-                  {cooldown > 0 ? `Resend OTP in ${cooldown}s` : 'Resend OTP'}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <form
-              onSubmit={mode === 'otp' ? handleSendOtp : handlePasswordRegister}
-              className="mt-6 space-y-4"
-            >
               <div>
-                <label htmlFor="reg-name" className="label-text">Full Name</label>
-                <input id="reg-name" required className="input-field" value={form.name} onChange={set('name')} placeholder="Aarav Mehta" />
+                <label htmlFor="reg-password" className="label-text">
+                  Password {otpSent ? '(Optional)' : '(Min 8 chars)'}
+                </label>
+                <input
+                  id="reg-password"
+                  type="password"
+                  required={!otpSent}
+                  minLength={otpSent && !form.password ? undefined : 8}
+                  className="input-field"
+                  value={form.password}
+                  onChange={set('password')}
+                  placeholder={otpSent ? 'Optional if using OTP' : 'Letters + numbers'}
+                />
               </div>
+            </div>
 
-              {mode === 'otp' ? (
-                <>
+            {role === 'volunteer' && (
+              <div className="space-y-4 rounded-2xl border border-brand-100 bg-brand-50/40 p-4">
+                <p className="text-xs font-bold uppercase tracking-wider text-brand-800">
+                  Volunteer Application Details (FR-4.1)
+                </p>
+                <div>
+                  <label className="label-text">Skills</label>
+                  <input required className="input-field" value={form.skills} onChange={set('skills')} placeholder="e.g., First Aid, Teaching, Logistics, Photography" />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="reg-identifier" className="label-text">
-                      Email Address or Mobile Number (for OTP)
-                    </label>
-                    <div className="relative">
-                      {isEmailPrimary || !identifier ? (
-                        <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                      ) : (
-                        <Smartphone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                      )}
-                      <input
-                        id="reg-identifier"
-                        type="text"
-                        required
-                        className="input-field pl-10"
-                        value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder="you@example.com or 98XXX XXXXX"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="reg-secondary" className="label-text">
-                      {isEmailPrimary ? 'Phone Number (Optional)' : 'Email Address (Optional, for 80G receipts)'}
-                    </label>
-                    {isEmailPrimary ? (
-                      <input
-                        id="reg-secondary"
-                        className="input-field"
-                        value={form.phone}
-                        onChange={set('phone')}
-                        placeholder="+91 98XXX XXXXX"
-                      />
-                    ) : (
-                      <input
-                        id="reg-secondary"
-                        type="email"
-                        className="input-field"
-                        value={form.email}
-                        onChange={set('email')}
-                        placeholder="you@example.com"
-                      />
-                    )}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="reg-email" className="label-text">Email Address</label>
-                      <input id="reg-email" type="email" required className="input-field" value={form.email} onChange={set('email')} placeholder="you@example.com" />
-                    </div>
-                    <div>
-                      <label htmlFor="reg-phone" className="label-text">Phone Number</label>
-                      <input id="reg-phone" className="input-field" value={form.phone} onChange={set('phone')} placeholder="+91 98XXX XXXXX" />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="reg-password" className="label-text">Password (min 8 chars, letters + numbers)</label>
-                    <input id="reg-password" type="password" required minLength={8} className="input-field" value={form.password} onChange={set('password')} placeholder="Create a strong password" />
-                  </div>
-                </>
-              )}
-
-              {role === 'volunteer' && (
-                <div className="space-y-4 rounded-2xl border border-brand-100 bg-brand-50/40 p-4">
-                  <p className="text-xs font-bold uppercase tracking-wider text-brand-800">
-                    Volunteer Application Details (FR-4.1)
-                  </p>
-                  <div>
-                    <label className="label-text">Skills</label>
-                    <input required className="input-field" value={form.skills} onChange={set('skills')} placeholder="e.g., First Aid, Teaching, Logistics, Photography" />
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="label-text">Availability</label>
-                      <input required className="input-field" value={form.availability} onChange={set('availability')} placeholder="e.g., Weekends" />
-                    </div>
-                    <div>
-                      <label className="label-text">Areas of Interest</label>
-                      <input required className="input-field" value={form.interests} onChange={set('interests')} placeholder="Education, Healthcare, Relief" />
-                    </div>
+                    <label className="label-text">Availability</label>
+                    <input required className="input-field" value={form.availability} onChange={set('availability')} placeholder="e.g., Weekends" />
                   </div>
                   <div>
-                    <label className="label-text">Short Bio / Motivation</label>
-                    <textarea rows={2} className="input-field" value={form.bio} onChange={set('bio')} placeholder="Why would you like to volunteer with us?" />
+                    <label className="label-text">Areas of Interest</label>
+                    <input required className="input-field" value={form.interests} onChange={set('interests')} placeholder="Education, Healthcare, Relief" />
                   </div>
                 </div>
-              )}
+                <div>
+                  <label className="label-text">Short Bio / Motivation</label>
+                  <textarea rows={2} className="input-field" value={form.bio} onChange={set('bio')} placeholder="Why would you like to volunteer with us?" />
+                </div>
+              </div>
+            )}
 
-              <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
-                {submitting
-                  ? mode === 'otp'
-                    ? 'Sending OTP...'
-                    : 'Creating Account...'
-                  : mode === 'otp'
-                  ? 'Send Verification OTP'
-                  : role === 'volunteer'
-                  ? 'Submit Volunteer Application'
-                  : 'Create Donor Account'}
-              </button>
-            </form>
-          )}
+            <button
+              type="submit"
+              disabled={submitting || (Boolean(otpSent) && otpCode.length !== 6)}
+              className="btn-primary w-full py-3"
+            >
+              {submitting
+                ? 'Creating Account...'
+                : otpSent
+                ? role === 'volunteer'
+                  ? 'Verify OTP & Submit Application'
+                  : 'Verify OTP & Create Donor Account'
+                : role === 'volunteer'
+                ? 'Submit Volunteer Application'
+                : 'Create Donor Account'}
+            </button>
+          </form>
         </div>
       </div>
     </div>
