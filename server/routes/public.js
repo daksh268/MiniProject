@@ -79,7 +79,7 @@ router.get('/campaigns', (req, res) => {
   const campaigns = db
     .prepare(
       `SELECT c.id, c.title, c.category, c.description, c.target_amount, c.raised_amount,
-              c.deadline, c.status, c.location, c.image_key, c.created_at,
+              c.deadline, c.status, c.location, c.image_key, c.image_url, c.unit_cost, c.unit_label, c.created_at,
               (SELECT COUNT(*) FROM donations d WHERE d.campaign_id = c.id) AS donor_count,
               (SELECT COALESCE(SUM(ex.amount), 0) FROM expenses ex WHERE ex.campaign_id = c.id) AS utilized_amount,
               (SELECT COUNT(*) FROM aid_distributions ad WHERE ad.campaign_id = c.id) AS aid_count
@@ -103,7 +103,7 @@ router.get('/campaigns/:id', (req, res) => {
   const campaign = db
     .prepare(
       `SELECT c.id, c.title, c.category, c.description, c.target_amount, c.raised_amount,
-              c.deadline, c.status, c.location, c.image_key, c.created_at, c.updated_at,
+              c.deadline, c.status, c.location, c.image_key, c.image_url, c.unit_cost, c.unit_label, c.created_at, c.updated_at,
               (SELECT COUNT(*) FROM donations d WHERE d.campaign_id = c.id) AS donor_count,
               (SELECT COALESCE(SUM(ex.amount), 0) FROM expenses ex WHERE ex.campaign_id = c.id) AS utilized_amount,
               (SELECT COUNT(DISTINCT ad.beneficiary_id) FROM aid_distributions ad WHERE ad.campaign_id = c.id) AS beneficiary_count,

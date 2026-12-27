@@ -8,6 +8,7 @@ import {
   HeartHandshake,
   MapPin,
   Users,
+  Utensils,
   Wallet,
 } from 'lucide-react';
 import PublicNavbar from '../components/PublicNavbar.jsx';
@@ -101,7 +102,7 @@ export default function CampaignDetail() {
         <div className="grid gap-8 lg:grid-cols-12">
           <div className="space-y-6 lg:col-span-8">
             <div className="card overflow-hidden">
-              <CampaignArt imageKey={campaign.image_key} category={campaign.category} className="h-60 sm:h-72" />
+              <CampaignArt imageKey={campaign.image_key} imageUrl={campaign.image_url} category={campaign.category} alt={campaign.title} className="h-60 sm:h-72" />
               <div className="p-6 sm:p-8">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge status={campaign.status} />
@@ -224,6 +225,24 @@ export default function CampaignDetail() {
                   <p className="text-[11px] text-muted">Beneficiaries</p>
                 </div>
               </div>
+
+              {Number(campaign.unit_cost) > 0 && (
+                <div className="mt-4 rounded-xl border border-warm-200 bg-warm-50 p-3.5">
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-warm-700">
+                    <Utensils className="h-3.5 w-3.5" /> Expense per One-Time Meal / Work
+                  </p>
+                  <p className="mt-1 font-display text-xl font-semibold text-ink">
+                    {formatINR(campaign.unit_cost)}{' '}
+                    <span className="font-sans text-xs font-medium text-muted">
+                      / {campaign.unit_label || 'unit'}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-xs text-warm-700">
+                    ≈ {Math.floor(Number(campaign.raised_amount) / Number(campaign.unit_cost)).toLocaleString('en-IN')}{' '}
+                    {campaign.unit_label || 'unit'}(s) funded so far
+                  </p>
+                </div>
+              )}
 
               {campaign.status === 'active' ? (
                 <button onClick={handleDonate} className="btn-warm mt-6 w-full py-3">

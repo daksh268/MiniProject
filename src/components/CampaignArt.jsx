@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   Droplets,
@@ -54,9 +54,36 @@ const THEMES = {
   },
 };
 
-export default function CampaignArt({ imageKey = 'education', category, className = 'h-44' }) {
+export default function CampaignArt({ imageKey = 'education', imageUrl = '', category, alt = '', className = 'h-44' }) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [imageUrl]);
+
   const theme = THEMES[imageKey] || THEMES.education;
   const Icon = theme.Icon;
+  const showPhoto = Boolean(imageUrl && imageUrl.trim() && !imgError);
+
+  if (showPhoto) {
+    return (
+      <div className={`relative overflow-hidden bg-stone-200 ${className}`}>
+        <img
+          src={imageUrl}
+          alt={alt || category || 'Campaign cover'}
+          onError={() => setImgError(true)}
+          className="h-full w-full object-cover"
+        />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent" />
+        {category && (
+          <span className="absolute bottom-3 left-3 rounded-full bg-black/55 px-3 py-0.5 text-[11px] font-semibold uppercase tracking-widest text-white backdrop-blur-sm">
+            {category}
+          </span>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
       className={`relative overflow-hidden bg-gradient-to-br ${theme.bg} ${className} flex items-center justify-center`}

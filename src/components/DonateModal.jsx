@@ -24,6 +24,10 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
   }, [open, initialCampaignId]);
 
   const activeCampaigns = campaigns.filter((c) => c.status === 'active');
+  const selectedCampaign = activeCampaigns.find((c) => String(c.id) === String(campaignId));
+  const unitCost = Number(selectedCampaign?.unit_cost || 0);
+  const unitLabel = selectedCampaign?.unit_label || 'one-time meal or work';
+  const fundedUnits = unitCost > 0 ? Math.floor(Number(amount || 0) / unitCost) : 0;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -113,6 +117,34 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
 
         <div>
           <label className="label-text">Amount (INR ₹)</label>
+          {unitCost > 0 && (
+            <div className="mb-2.5 rounded-xl border border-warm-200 bg-warm-50/70 p-2.5">
+              <p className="mb-1.5 text-[11px] font-semibold text-warm-700">
+                Quick sponsor ({formatINR(unitCost)} / {unitLabel}):
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {[1, 5, 10, 25].map((qty) => (
+                  <button
+                    key={qty}
+                    type="button"
+                    onClick={() => setAmount(String(qty * unitCost))}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      Number(amount) === qty * unitCost
+                        ? 'border-warm-600 bg-warm-500 text-white'
+                        : 'border-warm-200 bg-white text-warm-700 hover:bg-warm-100'
+                    }`}
+                  >
+                    {qty}× ({formatINR(qty * unitCost)})
+                  </button>
+                ))}
+              </div>
+              {fundedUnits > 0 && (
+                <p className="mt-1.5 text-[11px] text-ink">
+                  Your gift funds approximately <strong>{fundedUnits.toLocaleString('en-IN')} {unitLabel}{fundedUnits === 1 ? '' : 's'}</strong>.
+                </p>
+              )}
+            </div>
+          )}
           <div className="mb-2 flex flex-wrap gap-2">
             {PRESET_AMOUNTS.map((preset) => (
               <button

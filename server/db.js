@@ -65,6 +65,9 @@ export function initDb() {
       status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'paused', 'closed')),
       location TEXT NOT NULL DEFAULT '',
       image_key TEXT NOT NULL DEFAULT 'education',
+      image_url TEXT NOT NULL DEFAULT '',
+      unit_cost REAL NOT NULL DEFAULT 0 CHECK(unit_cost >= 0),
+      unit_label TEXT NOT NULL DEFAULT '',
       created_by INTEGER REFERENCES users(id),
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -222,6 +225,20 @@ export function initDb() {
     CREATE INDEX IF NOT EXISTS idx_campaigns_status ON campaigns(status);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
   `);
+
+  // Safe idempotent column migrations for existing databases
+  const campaignCols = new Set(
+    db.prepare(`PRAGMA table_info(campaigns)`).all().map((c) => c.name)
+  );
+  if (!campaignCols.has('image_url')) {
+    db.exec(`ALTER TABLE campaigns ADD COLUMN image_url TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!campaignCols.has('unit_cost')) {
+    db.exec(`ALTER TABLE campaigns ADD COLUMN unit_cost REAL NOT NULL DEFAULT 0 CHECK(unit_cost >= 0)`);
+  }
+  if (!campaignCols.has('unit_label')) {
+    db.exec(`ALTER TABLE campaigns ADD COLUMN unit_label TEXT NOT NULL DEFAULT ''`);
+  }
 
   dbInstance = db;
   return dbInstance;

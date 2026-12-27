@@ -233,6 +233,11 @@ export default function DonorPortal() {
                       <Link to={`/campaigns/${c.id}`} className="mt-1.5 block font-semibold text-ink hover:text-brand-700">
                         {c.title}
                       </Link>
+                      {Number(c.unit_cost) > 0 && (
+                        <p className="mt-1 text-xs font-semibold text-warm-700">
+                          {formatINR(c.unit_cost)} / {c.unit_label || 'one-time meal or work'}
+                        </p>
+                      )}
                     </div>
                     <button
                       onClick={() => setDonateCampaignId(c.id)}

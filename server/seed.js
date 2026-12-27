@@ -168,8 +168,8 @@ export function seedIfEmpty() {
 
     // 3. Campaigns (FR-2)
     const insertCampaign = db.prepare(
-      `INSERT INTO campaigns (title, category, description, target_amount, raised_amount, deadline, status, location, image_key, created_by, created_at)
-       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO campaigns (title, category, description, target_amount, raised_amount, deadline, status, location, image_key, image_url, unit_cost, unit_label, created_by, created_at)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, '', ?, ?, ?, ?)`
     );
 
     const cEdu = Number(
@@ -182,6 +182,8 @@ export function seedIfEmpty() {
         'active',
         'Satara & Ahmednagar',
         'education',
+        1200,
+        'school kit',
         adminId,
         '2026-01-20 10:00:00'
       ).lastInsertRowid
@@ -197,6 +199,8 @@ export function seedIfEmpty() {
         'active',
         'Palghar & Gadchiroli',
         'healthcare',
+        350,
+        'health checkup',
         adminId,
         '2026-01-25 10:00:00'
       ).lastInsertRowid
@@ -212,6 +216,8 @@ export function seedIfEmpty() {
         'active',
         'Beed & Osmanabad',
         'water',
+        250,
+        'family water filter share',
         adminId,
         '2026-02-10 10:00:00'
       ).lastInsertRowid
@@ -227,6 +233,8 @@ export function seedIfEmpty() {
         'active',
         'Pune & Nashik',
         'food',
+        50,
+        'one-time meal',
         adminId,
         '2026-02-18 10:00:00'
       ).lastInsertRowid
@@ -242,6 +250,8 @@ export function seedIfEmpty() {
         'paused',
         'Konkan & Kolhapur',
         'relief',
+        1500,
+        'relief kit',
         adminId,
         '2026-03-05 10:00:00'
       ).lastInsertRowid
@@ -257,6 +267,8 @@ export function seedIfEmpty() {
         'closed',
         'Mulshi & Velhe',
         'environment',
+        200,
+        'sapling planted',
         adminId,
         '2026-01-12 10:00:00'
       ).lastInsertRowid

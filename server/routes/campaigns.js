@@ -17,6 +17,20 @@ const CATEGORIES = [
 
 const IMAGE_KEYS = ['education', 'healthcare', 'relief', 'food', 'water', 'environment', 'community'];
 
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+function isSafeImageUrl(val) {
+  if (!val) return true;
+  const s = val.trim();
+  if (SAFE_DATA_IMAGE_RE.test(s)) return s.length <= 2_500_000;
+  try {
+    const parsed = new URL(s);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 const campaignSchema = z.object({
   title: z.string().min(4, 'Title must be at least 4 characters').max(200),
   category: z.enum(CATEGORIES),
@@ -26,6 +40,14 @@ const campaignSchema = z.object({
   status: z.enum(['active', 'paused', 'closed']).optional().default('active'),
   location: z.string().max(200).optional().default(''),
   image_key: z.enum(IMAGE_KEYS).optional(),
+  image_url: z
+    .string()
+    .max(2_500_000, 'Image is too large (max ~1.8 MB after compression)')
+    .optional()
+    .default('')
+    .refine(isSafeImageUrl, 'Image must be a valid https:// URL or PNG/JPG/WEBP/GIF upload'),
+  unit_cost: z.coerce.number().min(0, 'Unit expense cannot be negative').max(10_000_000).optional().default(0),
+  unit_label: z.string().max(100, 'Unit label must be under 100 characters').optional().default(''),
 });
 
 const statusSchema = z.object({
@@ -59,8 +81,8 @@ router.post('/', authenticate, authorize('admin'), validate(campaignSchema), (re
 
   const info = db
     .prepare(
-      `INSERT INTO campaigns (title, category, description, target_amount, deadline, status, location, image_key, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO campaigns (title, category, description, target_amount, deadline, status, location, image_key, image_url, unit_cost, unit_label, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       cleanText(d.title),
@@ -71,6 +93,9 @@ router.post('/', authenticate, authorize('admin'), validate(campaignSchema), (re
       d.status,
       cleanText(d.location),
       imgKey,
+      (d.image_url || '').trim(),
+      Number(d.unit_cost || 0),
+      cleanText(d.unit_label),
       req.user.id
     );
 
@@ -99,7 +124,8 @@ router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), (
   db.prepare(
     `UPDATE campaigns
      SET title = ?, category = ?, description = ?, target_amount = ?, deadline = ?,
-         status = ?, location = ?, image_key = ?, updated_at = datetime('now')
+         status = ?, location = ?, image_key = ?, image_url = ?, unit_cost = ?, unit_label = ?,
+         updated_at = datetime('now')
      WHERE id = ?`
   ).run(
     cleanText(d.title),
@@ -110,6 +136,9 @@ router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), (
     d.status,
     cleanText(d.location),
     imgKey,
+    (d.image_url || '').trim(),
+    Number(d.unit_cost || 0),
+    cleanText(d.unit_label),
     id
   );
 

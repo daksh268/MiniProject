@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
+  Utensils,
 } from 'lucide-react';
 import PublicNavbar from '../components/PublicNavbar.jsx';
 import CampaignArt from '../components/CampaignArt.jsx';
@@ -223,7 +224,7 @@ export default function PublicHome() {
               return (
                 <article key={c.id} className="card flex flex-col overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-elevated">
                   <div className="relative">
-                    <CampaignArt imageKey={c.image_key} category={c.category} className="h-44" />
+                    <CampaignArt imageKey={c.image_key} imageUrl={c.image_url} category={c.category} alt={c.title} className="h-44" />
                     <div className="absolute right-3 top-3">
                       <Badge status={c.status} className="shadow-sm" />
                     </div>
@@ -241,6 +242,13 @@ export default function PublicHome() {
                       <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-muted">
                         <MapPin className="h-3.5 w-3.5 text-warm-500" />
                         {c.location}
+                      </p>
+                    )}
+
+                    {Number(c.unit_cost) > 0 && (
+                      <p className="mt-2 inline-flex w-fit items-center gap-1.5 rounded-lg border border-warm-200 bg-warm-50 px-2.5 py-1 text-xs font-semibold text-warm-700">
+                        <Utensils className="h-3.5 w-3.5" />
+                        {formatINR(c.unit_cost)} / {c.unit_label || 'one-time meal or work'}
                       </p>
                     )}
 
