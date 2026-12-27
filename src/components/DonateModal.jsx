@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Heart, Lock, ShieldCheck } from 'lucide-react';
+import { Heart, Lock, Minus, Plus, ShieldCheck } from 'lucide-react';
 import Modal from './Modal.jsx';
 import { apiFetch } from '../lib/api.js';
 import { formatINR } from '../lib/format.js';
@@ -9,6 +9,7 @@ const PRESET_AMOUNTS = [500, 1500, 5000, 10000, 25000];
 export default function DonateModal({ open, onClose, campaigns = [], initialCampaignId = '', onSuccess }) {
   const [campaignId, setCampaignId] = useState(initialCampaignId ? String(initialCampaignId) : '');
   const [amount, setAmount] = useState('1500');
+  const [unitQtyInput, setUnitQtyInput] = useState('');
   const [donationType, setDonationType] = useState('one-time');
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [isAnonymous, setIsAnonymous] = useState(false);
@@ -19,6 +20,7 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
   useEffect(() => {
     if (open) {
       setCampaignId(initialCampaignId ? String(initialCampaignId) : '');
+      setUnitQtyInput('');
       setError('');
     }
   }, [open, initialCampaignId]);
@@ -28,6 +30,20 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
   const unitCost = Number(selectedCampaign?.unit_cost || 0);
   const unitLabel = selectedCampaign?.unit_label || 'one-time meal or work';
   const fundedUnits = unitCost > 0 ? Math.floor(Number(amount || 0) / unitCost) : 0;
+
+  const setQuantity = (nextQty) => {
+    if (unitCost <= 0) return;
+    if (nextQty === '' || nextQty === null) {
+      setUnitQtyInput('');
+      return;
+    }
+    const parsed = Math.max(0, Math.floor(Number(nextQty)));
+    if (!Number.isFinite(parsed)) return;
+    setUnitQtyInput(parsed === 0 ? '' : String(parsed));
+    if (parsed > 0) {
+      setAmount(String(parsed * unitCost));
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -80,7 +96,10 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
           <select
             className="input-field"
             value={campaignId}
-            onChange={(e) => setCampaignId(e.target.value)}
+            onChange={(e) => {
+              setUnitQtyInput('');
+              setCampaignId(e.target.value);
+            }}
           >
             <option value="">General NGO Fund (Where Needed Most)</option>
             {activeCampaigns.map((c) => (
@@ -118,16 +137,51 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
         <div>
           <label className="label-text">Amount (INR ₹)</label>
           {unitCost > 0 && (
-            <div className="mb-2.5 rounded-xl border border-warm-200 bg-warm-50/70 p-2.5">
-              <p className="mb-1.5 text-[11px] font-semibold text-warm-700">
-                Quick sponsor ({formatINR(unitCost)} / {unitLabel}):
-              </p>
-              <div className="flex flex-wrap gap-1.5">
+            <div className="mb-3 rounded-xl border border-warm-200 bg-warm-50/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-warm-700">
+                    Quick Sponsor ({formatINR(unitCost)} / {unitLabel})
+                  </p>
+                  <p className="text-[11px] text-muted">Choose how many {unitLabel}s to fund</p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label={`Decrease number of ${unitLabel}s`}
+                    onClick={() => setQuantity(Math.max(1, (fundedUnits || 1) - 1))}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-warm-200 bg-white text-warm-700 transition-colors hover:bg-warm-100"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    id="quick-sponsor-qty"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputMode="numeric"
+                    aria-label={`Number of ${unitLabel}s`}
+                    className="h-8 w-20 rounded-lg border border-warm-300 bg-white px-2 text-center text-sm font-bold text-ink focus:border-warm-500 focus:outline-none focus:ring-2 focus:ring-warm-400/25"
+                    value={unitQtyInput !== '' ? unitQtyInput : fundedUnits > 0 ? String(fundedUnits) : ''}
+                    onChange={(e) => setQuantity(e.target.value)}
+                    placeholder="Qty"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Increase number of ${unitLabel}s`}
+                    onClick={() => setQuantity((fundedUnits || 0) + 1)}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-warm-200 bg-white text-warm-700 transition-colors hover:bg-warm-100"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {[1, 5, 10, 25].map((qty) => (
                   <button
                     key={qty}
                     type="button"
-                    onClick={() => setAmount(String(qty * unitCost))}
+                    onClick={() => setQuantity(qty)}
                     className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
                       Number(amount) === qty * unitCost
                         ? 'border-warm-600 bg-warm-500 text-white'
@@ -139,8 +193,8 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
                 ))}
               </div>
               {fundedUnits > 0 && (
-                <p className="mt-1.5 text-[11px] text-ink">
-                  Your gift funds approximately <strong>{fundedUnits.toLocaleString('en-IN')} {unitLabel}{fundedUnits === 1 ? '' : 's'}</strong>.
+                <p className="mt-2 text-[11px] text-ink">
+                  Your gift funds approximately <strong>{fundedUnits.toLocaleString('en-IN')} {unitLabel}{fundedUnits === 1 ? '' : 's'}</strong> ({formatINR(fundedUnits * unitCost)}).
                 </p>
               )}
             </div>
@@ -150,7 +204,10 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
               <button
                 key={preset}
                 type="button"
-                onClick={() => setAmount(String(preset))}
+                onClick={() => {
+                  setUnitQtyInput('');
+                  setAmount(String(preset));
+                }}
                 className={`rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
                   Number(amount) === preset
                     ? 'border-warm-500 bg-warm-50 text-warm-700'
@@ -168,7 +225,10 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
             required
             className="input-field font-semibold"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) => {
+              setUnitQtyInput('');
+              setAmount(e.target.value);
+            }}
             placeholder="Enter custom amount"
           />
         </div>
