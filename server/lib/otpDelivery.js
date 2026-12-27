@@ -43,7 +43,7 @@ export function maskTarget(channel, normalized) {
 
 /**
  * Deliver OTP via configured provider (SMTP for email; Twilio or Fast2SMS for SMS).
- * Falls back cleanly to clearly labeled 'demo' mode when no provider env vars are configured.
+ * Fails closed with HTTP 503 when no provider env vars are configured — never exposes OTP codes in API responses.
  */
 export async function deliverOtp({ channel, normalized, code, purpose }) {
   const purposeText = purpose === 'register' ? 'account verification' : 'sign in';
@@ -78,7 +78,11 @@ export async function deliverOtp({ channel, normalized, code, purpose }) {
       });
       return { deliveryMode: 'smtp', provider: 'SMTP Email' };
     }
-    return { deliveryMode: 'demo', provider: 'Demo Preview (no SMTP configured)' };
+    const err = new Error(
+      'Email OTP service is not configured. Please add SMTP_HOST, SMTP_USER, and SMTP_PASS in environment variables.'
+    );
+    err.status = 503;
+    throw err;
   }
 
   // Mobile SMS delivery: Twilio or Fast2SMS
@@ -135,5 +139,9 @@ export async function deliverOtp({ channel, normalized, code, purpose }) {
     return { deliveryMode: 'fast2sms', provider: 'Fast2SMS' };
   }
 
-  return { deliveryMode: 'demo', provider: 'Demo Preview (no SMS provider configured)' };
+  const err = new Error(
+    'SMS OTP service is not configured. Please add FAST2SMS_API_KEY or Twilio credentials (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER) in environment variables.'
+  );
+  err.status = 503;
+  throw err;
 }

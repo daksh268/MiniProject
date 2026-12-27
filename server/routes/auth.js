@@ -331,7 +331,7 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
   const codeHash = bcrypt.hashSync(code, 8);
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
 
-  db.prepare(
+  const otpInfo = db.prepare(
     `INSERT INTO otp_codes (identifier, channel, purpose, code_hash, expires_at)
      VALUES (?, ?, ?, ?, ?)`
   ).run(lookupKey, parsed.channel, purpose, codeHash, expiresAt);
@@ -361,11 +361,14 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
       cooldownSeconds: 30,
       deliveryMode: delivery.deliveryMode,
       provider: delivery.provider,
-      ...(delivery.deliveryMode === 'demo' ? { demoOtp: code } : {}),
     });
   } catch (err) {
+    // Delete unsent OTP record so user isn't blocked by cooldown after a delivery/config failure
+    db.prepare('DELETE FROM otp_codes WHERE id = ?').run(otpInfo.lastInsertRowid);
     console.error('OTP delivery failed:', err.message);
-    res.status(502).json({ error: err.message || 'Could not deliver OTP right now. Please try again.' });
+    res.status(err.status || 502).json({
+      error: err.message || 'Could not deliver OTP right now. Please try again.',
+    });
   }
 });
 

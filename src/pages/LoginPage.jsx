@@ -255,26 +255,6 @@ export default function LoginPage() {
                       </p>
                     </div>
 
-                    {otpSent.demoOtp && (
-                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                        <p className="font-semibold">
-                          Demo Preview (no SMS / SMTP key configured)
-                        </p>
-                        <p className="mt-1">
-                          OTP:{' '}
-                          <button
-                            type="button"
-                            onClick={() => setOtpCode(otpSent.demoOtp)}
-                            className="rounded bg-white px-2 py-0.5 font-mono text-sm font-bold tracking-widest text-brand-900 ring-1 ring-amber-300 hover:bg-amber-100"
-                            title="Click to autofill OTP"
-                          >
-                            {otpSent.demoOtp}
-                          </button>
-                          <span className="ml-1.5 text-[10px] text-amber-800">(click to fill)</span>
-                        </p>
-                      </div>
-                    )}
-
                     <div>
                       <label htmlFor="login-otp" className="label-text">6-Digit OTP</label>
                       <input
