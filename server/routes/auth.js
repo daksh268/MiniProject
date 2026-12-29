@@ -430,6 +430,7 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
       cooldownSeconds: 30,
       deliveryMode: delivery.deliveryMode,
       provider: delivery.provider,
+      ...(delivery.deliveryMode === 'demo' ? { demoOtp: code } : {}),
     });
   } catch (err) {
     // Delete unsent OTP record so user isn't blocked by cooldown after a delivery/config failure

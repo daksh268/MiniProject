@@ -282,6 +282,22 @@ export default function LoginPage() {
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
                   OTP sent to {otpSent.maskedTarget} (Email)
                 </p>
+                {otpSent.demoOtp && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    <span className="font-semibold">Demo OTP:</span>{' '}
+                    <button
+                      type="button"
+                      onClick={() => setOtpCode(otpSent.demoOtp)}
+                      className="ml-1 rounded bg-white px-2 py-0.5 font-mono text-sm font-bold tracking-widest text-brand-900 ring-1 ring-amber-300 hover:bg-amber-100"
+                      title="Click to autofill Demo OTP"
+                    >
+                      {otpSent.demoOtp}
+                    </button>
+                    <span className="ml-1.5 text-[10px] text-amber-800">
+                      (click to fill — auto-hides once SMTP is set)
+                    </span>
+                  </div>
+                )}
                 <div>
                   <label htmlFor="login-otp" className="label-text">
                     Enter 6-Digit Email OTP
