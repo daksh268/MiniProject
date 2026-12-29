@@ -31,6 +31,13 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
+const loginVerifiedSchema = z.object({
+  phone: z.string().min(10, 'Enter a valid mobile number').max(30),
+  email: z.string().email('Valid email address is required').max(180),
+  code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit email OTP'),
+  password: z.string().min(1, 'Password is required'),
+});
+
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1),
   newPassword: z
@@ -234,6 +241,67 @@ router.post('/login', validate(loginSchema), (req, res) => {
     entityType: 'user',
     entityId: user.id,
     details: `${user.email} signed in`,
+  });
+
+  const token = signToken(user);
+  res.json({ token, user: { ...user, volunteerProfile } });
+});
+
+// Unified Login: Mobile Number + Email + Email OTP + Password (2FA)
+router.post('/login-verified', validate(loginVerifiedSchema), (req, res) => {
+  const db = getDb();
+  const { phone, code, password } = req.validated;
+  const email = req.validated.email.trim().toLowerCase();
+
+  const userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (!userRow || !bcrypt.compareSync(password, userRow.password_hash)) {
+    return res.status(401).json({ error: 'Invalid email or password.' });
+  }
+
+  if (userRow.status !== 'active') {
+    return res.status(403).json({
+      error: 'This account has been suspended. Please contact the administrator.',
+    });
+  }
+
+  const enteredKey = normalizePhoneKey(phone);
+  if (!enteredKey || enteredKey.length < 10) {
+    return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+  }
+  const storedKey = normalizePhoneKey(userRow.phone);
+  if (storedKey && storedKey !== enteredKey) {
+    return res.status(401).json({
+      error: 'Mobile number does not match the registered number for this account.',
+    });
+  }
+
+  try {
+    verifyOtpOrThrow(db, { identifier: email, purpose: 'login', code });
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
+
+  const user = {
+    id: userRow.id,
+    name: userRow.name,
+    email: userRow.email,
+    role: userRow.role,
+    phone: userRow.phone,
+    status: userRow.status,
+    created_at: userRow.created_at,
+  };
+  const volunteerProfile =
+    user.role === 'volunteer'
+      ? db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
+      : null;
+
+  logAudit({
+    userId: user.id,
+    userRole: user.role,
+    action: 'USER_LOGIN_2FA',
+    entityType: 'user',
+    entityId: user.id,
+    details: `${user.email} signed in with mobile + email OTP + password`,
   });
 
   const token = signToken(user);

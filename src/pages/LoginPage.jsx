@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
+  Eye,
+  EyeOff,
   HandHeart,
   HeartHandshake,
-  KeyRound,
   Lock,
+  Mail,
   ShieldCheck,
   Smartphone,
   Users,
@@ -53,23 +55,22 @@ const DEMO_ROLES = [
 ];
 
 export default function LoginPage() {
-  const { login, sendOtp, loginWithOtp } = useAuth();
+  const { sendOtp, loginVerified } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  // OTP Login state (mobile number or email)
-  const [identifier, setIdentifier] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [otpSent, setOtpSent] = useState(null);
   const [otpCode, setOtpCode] = useState('');
   const [cooldown, setCooldown] = useState(0);
-  const [otpSubmitting, setOtpSubmitting] = useState(false);
-
-  // Password Login state (shown on the same page below OTP)
-  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [pwSubmitting, setPwSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
   const hint = location.state?.hint;
 
   useEffect(() => {
@@ -78,16 +79,16 @@ export default function LoginPage() {
     return () => clearTimeout(t);
   }, [cooldown]);
 
-  const handleSendOtp = async (e) => {
-    e?.preventDefault();
+  const handleSendEmailOtp = async () => {
     setError('');
-    if (!identifier.trim()) {
-      setError('Enter your registered mobile number or email address.');
+    const targetEmail = email.trim();
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setError('Please enter a valid registered email address first.');
       return;
     }
-    setOtpSubmitting(true);
+    setSendingOtp(true);
     try {
-      const res = await sendOtp(identifier.trim(), 'login');
+      const res = await sendOtp(targetEmail, 'login');
       setOtpSent(res);
       setOtpCode('');
       setCooldown(res.cooldownSeconds || 30);
@@ -95,45 +96,58 @@ export default function LoginPage() {
       setError(err.message);
       if (err.data?.retryAfter) setCooldown(err.data.retryAfter);
     } finally {
-      setOtpSubmitting(false);
+      setSendingOtp(false);
     }
   };
 
-  const handleVerifyOtp = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    setOtpSubmitting(true);
+
+    if (!phone.trim() || phone.replace(/\D/g, '').length < 10) {
+      setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (!email.trim()) {
+      setError('Please enter your email address.');
+      return;
+    }
+    if (!otpSent) {
+      setError('Please click "Send OTP" next to your email address to verify it.');
+      return;
+    }
+    if (otpCode.trim().length !== 6) {
+      setError('Please enter the 6-digit OTP sent to your email.');
+      return;
+    }
+    if (!password) {
+      setError('Please enter your password.');
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      const user = await loginWithOtp(identifier.trim(), otpCode.trim());
+      const user = await loginVerified({
+        phone: phone.trim(),
+        email: email.trim(),
+        code: otpCode.trim(),
+        password,
+      });
       navigate(roleHomePath(user.role), { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
-      setOtpSubmitting(false);
-    }
-  };
-
-  const handlePasswordSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setPwSubmitting(true);
-    try {
-      const user = await login(email, password);
-      navigate(roleHomePath(user.role), { replace: true });
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setPwSubmitting(false);
+      setSubmitting(false);
     }
   };
 
   const quickFill = (demo) => {
     setError('');
-    setIdentifier(demo.phone); // Autofill mobile number for OTP login!
-    setOtpSent(null);
-    setOtpCode('');
+    setPhone(demo.phone);
     setEmail(demo.email);
     setPassword(demo.pass);
+    setOtpSent(null);
+    setOtpCode('');
   };
 
   return (
@@ -148,16 +162,20 @@ export default function LoginPage() {
             One platform. Four role-secured portals.
           </h1>
           <p className="mt-4 text-sm leading-relaxed text-brand-100">
-            Log in quickly using an OTP sent to your mobile number (or email), or use your email and password right on the same page.
+            Protected multi-factor sign-in checks your registered mobile number, email OTP verification code, and password before granting access to your role dashboard.
           </p>
           <div className="mt-8 space-y-3 text-sm">
             <div className="flex items-center gap-2.5 text-brand-100">
               <Smartphone className="h-4 w-4 text-warm-200" />
-              Mobile number &amp; Email OTP with 5-minute expiry
+              Registered mobile number verification
+            </div>
+            <div className="flex items-center gap-2.5 text-brand-100">
+              <Mail className="h-4 w-4 text-warm-200" />
+              Email OTP verification with 5-minute expiry
             </div>
             <div className="flex items-center gap-2.5 text-brand-100">
               <Lock className="h-4 w-4 text-warm-200" />
-              bcrypt hashed credentials &amp; signed JWT sessions
+              bcrypt hashed password &amp; signed JWT sessions
             </div>
             <div className="flex items-center gap-2.5 text-brand-100">
               <ShieldCheck className="h-4 w-4 text-warm-200" />
@@ -170,7 +188,7 @@ export default function LoginPage() {
         </p>
       </div>
 
-      {/* Right Unified Login Panel (OTP + Password both visible on the same page) */}
+      {/* Right Unified Login Form */}
       <div className="flex flex-col justify-center bg-canvas px-4 py-10 sm:px-8 lg:col-span-7 lg:px-16">
         <div className="mx-auto w-full max-w-md">
           <div className="mb-6 lg:hidden">
@@ -181,7 +199,7 @@ export default function LoginPage() {
 
           <h2 className="font-display text-3xl font-semibold text-ink">Sign in to your portal</h2>
           <p className="mt-1.5 text-sm text-muted">
-            Use OTP on your mobile number / email, or sign in with your password below.
+            Enter your mobile number, verify your email with OTP, and enter your password.
           </p>
 
           {hint && (
@@ -196,148 +214,141 @@ export default function LoginPage() {
             </div>
           )}
 
-          <div className="card mt-6 p-6">
-            {/* Section 1: OTP Login */}
+          <form onSubmit={handleSubmit} className="card mt-6 space-y-4 p-6">
+            {/* 1. Mobile Number */}
             <div>
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-brand-900">
-                <KeyRound className="h-4 w-4 text-warm-600" />
-                Login with OTP (Mobile Number / Email)
-              </h3>
-
-              <form onSubmit={otpSent ? handleVerifyOtp : handleSendOtp} className="space-y-3.5">
-                <div>
-                  <label htmlFor="login-identifier" className="label-text">
-                    Mobile Number or Email
-                  </label>
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
-                      <Smartphone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                      <input
-                        id="login-identifier"
-                        type="text"
-                        required
-                        autoComplete="tel"
-                        className="input-field pl-9"
-                        value={identifier}
-                        onChange={(e) => {
-                          setIdentifier(e.target.value);
-                          if (otpSent) {
-                            setOtpSent(null);
-                            setOtpCode('');
-                          }
-                        }}
-                        placeholder="+91 98111 44556 or email"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleSendOtp}
-                      disabled={otpSubmitting || (Boolean(otpSent) && cooldown > 0)}
-                      className="btn-secondary shrink-0 whitespace-nowrap !px-3.5 text-xs"
-                    >
-                      {otpSubmitting && !otpSent
-                        ? 'Sending...'
-                        : otpSent
-                        ? cooldown > 0
-                          ? `${cooldown}s`
-                          : 'Resend'
-                        : 'Send OTP'}
-                    </button>
-                  </div>
-                </div>
-
-                {otpSent && (
-                  <>
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-900">
-                      <p className="flex items-center gap-1.5 font-semibold">
-                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-                        OTP sent to {otpSent.maskedTarget} ({otpSent.channel === 'mobile' ? 'Mobile SMS' : 'Email'})
-                      </p>
-                    </div>
-
-                    <div>
-                      <label htmlFor="login-otp" className="label-text">6-Digit OTP</label>
-                      <input
-                        id="login-otp"
-                        type="text"
-                        inputMode="numeric"
-                        pattern="\d{6}"
-                        maxLength={6}
-                        required
-                        autoFocus
-                        className="input-field text-center font-mono text-lg font-bold tracking-[0.4em]"
-                        value={otpCode}
-                        onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        placeholder="••••••"
-                      />
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={otpSubmitting || otpCode.length !== 6}
-                      className="btn-warm w-full py-2.5"
-                    >
-                      {otpSubmitting ? 'Verifying OTP...' : 'Verify OTP & Sign In'}
-                    </button>
-                  </>
-                )}
-              </form>
-            </div>
-
-            {/* Divider */}
-            <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-line" />
-              <span className="text-[10px] font-bold uppercase tracking-widest text-muted">
-                Or Login with Password
-              </span>
-              <div className="h-px flex-1 bg-line" />
-            </div>
-
-            {/* Section 2: Password Login */}
-            <form onSubmit={handlePasswordSubmit} className="space-y-3.5">
-              <div>
-                <label htmlFor="login-email" className="label-text">Email Address</label>
+              <label htmlFor="login-phone" className="label-text">Mobile Number</label>
+              <div className="relative">
+                <Smartphone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
                 <input
-                  id="login-email"
-                  type="email"
+                  id="login-phone"
+                  type="tel"
                   required
-                  autoComplete="email"
-                  className="input-field"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
+                  autoComplete="tel"
+                  className="input-field pl-9"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+91 98111 44556"
                 />
               </div>
-              <div>
-                <label htmlFor="login-password" className="label-text">Password</label>
+            </div>
+
+            {/* 2. Email Address + Inline Send OTP */}
+            <div>
+              <label htmlFor="login-email" className="label-text">
+                Email Address (Verify with OTP)
+              </label>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                  <input
+                    id="login-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    className="input-field pl-9"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (otpSent) {
+                        setOtpSent(null);
+                        setOtpCode('');
+                      }
+                    }}
+                    placeholder="you@example.com"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSendEmailOtp}
+                  disabled={sendingOtp || (Boolean(otpSent) && cooldown > 0)}
+                  className="btn-secondary shrink-0 whitespace-nowrap !px-3.5 text-xs"
+                >
+                  {sendingOtp
+                    ? 'Sending...'
+                    : otpSent
+                    ? cooldown > 0
+                      ? `Resend (${cooldown}s)`
+                      : 'Resend OTP'
+                    : 'Send OTP'}
+                </button>
+              </div>
+            </div>
+
+            {/* 3. Inline 6-Digit Email OTP */}
+            {otpSent && (
+              <div className="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/75 p-4">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                  OTP sent to {otpSent.maskedTarget} (Email)
+                </p>
+                <div>
+                  <label htmlFor="login-otp" className="label-text">
+                    Enter 6-Digit Email OTP
+                  </label>
+                  <input
+                    id="login-otp"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="\d{6}"
+                    maxLength={6}
+                    required
+                    autoFocus
+                    className="input-field bg-white text-center font-mono text-lg font-bold tracking-[0.4em]"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="••••••"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* 4. Password */}
+            <div>
+              <label htmlFor="login-password" className="label-text">Password</label>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
                 <input
                   id="login-password"
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   autoComplete="current-password"
-                  className="input-field"
+                  className="input-field pl-9 pr-10"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-ink"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
               </div>
-              <button type="submit" disabled={pwSubmitting} className="btn-primary w-full py-2.5">
-                {pwSubmitting ? 'Verifying Credentials...' : 'Sign In with Password'}
-              </button>
-            </form>
+            </div>
 
-            <p className="mt-4 text-center text-xs text-muted">
+            <button
+              type="submit"
+              disabled={submitting || !otpSent || otpCode.length !== 6}
+              className="btn-primary w-full py-3"
+            >
+              {submitting ? 'Verifying & Signing In...' : 'Verify & Sign In'}
+            </button>
+
+            <p className="text-center text-xs text-muted">
               New to VTS NGO?{' '}
               <Link to="/register" className="font-semibold text-brand-700 hover:underline">
                 Create a Donor or Volunteer account
               </Link>
             </p>
-          </div>
+          </form>
 
           {/* Convenient Demo Role Cards */}
           <div className="mt-6">
             <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-muted">
-              Quick Demo Credentials (autofills both OTP &amp; Password)
+              Quick Demo Credentials (autofills Mobile, Email &amp; Password)
             </p>
             <div className="grid grid-cols-2 gap-2.5">
               {DEMO_ROLES.map((d) => {

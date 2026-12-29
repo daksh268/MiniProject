@@ -39,6 +39,16 @@ export function AuthProvider({ children }) {
     return res.user;
   };
 
+  const loginVerified = async (payload) => {
+    const res = await apiFetch('/auth/login-verified', {
+      method: 'POST',
+      body: payload,
+    });
+    setToken(res.token);
+    setUser(res.user);
+    return res.user;
+  };
+
   const register = async (payload) => {
     const res = await apiFetch('/auth/register', {
       method: 'POST',
@@ -87,6 +97,7 @@ export function AuthProvider({ children }) {
         user,
         loading,
         login,
+        loginVerified,
         register,
         sendOtp,
         loginWithOtp,
