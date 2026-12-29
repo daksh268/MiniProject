@@ -50,7 +50,7 @@ export default function Layout({ title, subtitle, actions, children }) {
 
   const handleLogout = () => {
     logout();
-    navigate('/login');
+    navigate('/');
   };
 
   const SidebarContent = (
