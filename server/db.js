@@ -66,6 +66,7 @@ export function initDb() {
       location TEXT NOT NULL DEFAULT '',
       image_key TEXT NOT NULL DEFAULT 'education',
       image_url TEXT NOT NULL DEFAULT '',
+      image_urls TEXT NOT NULL DEFAULT '[]',
       unit_cost REAL NOT NULL DEFAULT 0 CHECK(unit_cost >= 0),
       unit_label TEXT NOT NULL DEFAULT '',
       created_by INTEGER REFERENCES users(id),
@@ -248,6 +249,9 @@ export function initDb() {
   );
   if (!campaignCols.has('image_url')) {
     db.exec(`ALTER TABLE campaigns ADD COLUMN image_url TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!campaignCols.has('image_urls')) {
+    db.exec(`ALTER TABLE campaigns ADD COLUMN image_urls TEXT NOT NULL DEFAULT '[]'`);
   }
   if (!campaignCols.has('unit_cost')) {
     db.exec(`ALTER TABLE campaigns ADD COLUMN unit_cost REAL NOT NULL DEFAULT 0 CHECK(unit_cost >= 0)`);

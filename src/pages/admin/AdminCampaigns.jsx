@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   ImagePlus,
   MessageSquarePlus,
@@ -20,6 +22,7 @@ import Modal from '../../components/Modal.jsx';
 import { apiFetch } from '../../lib/api.js';
 import { formatDate, formatINR, percent } from '../../lib/format.js';
 
+const MAX_IMAGES = 5;
 const CATEGORIES = ['Education', 'Healthcare', 'Relief', 'Food & Nutrition', 'Clean Water', 'Environment', 'Community'];
 const EMPTY_FORM = {
   title: '',
@@ -29,15 +32,15 @@ const EMPTY_FORM = {
   deadline: '2027-06-30',
   status: 'active',
   location: '',
-  image_url: '',
+  image_urls: [],
   unit_cost: '',
   unit_label: '',
 };
 
 /**
- * Resize and compress uploaded image client-side so DB & serverless payloads stay lightweight.
+ * Resize and compress uploaded image client-side so up to 5 images stay comfortably under API payload limits.
  */
-function compressImageToDataUrl(file, maxWidth = 1200, quality = 0.8) {
+function compressImageToDataUrl(file, maxWidth = 1000, quality = 0.72) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Could not read the selected image file.'));
@@ -54,7 +57,7 @@ function compressImageToDataUrl(file, maxWidth = 1200, quality = 0.8) {
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, w, h);
         const dataUrl = canvas.toDataURL('image/jpeg', quality);
-        if (dataUrl.length > 2_400_000) {
+        if (dataUrl.length > 1_400_000) {
           reject(new Error('Compressed image is still too large. Please pick a smaller photo.'));
           return;
         }
@@ -74,6 +77,7 @@ export default function AdminCampaigns() {
   const [updateTarget, setUpdateTarget] = useState(null);
   const [updateForm, setUpdateForm] = useState({ title: '', summary: '', amount_deployed: '0' });
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [imageUrlDraft, setImageUrlDraft] = useState('');
   const [imageError, setImageError] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -99,13 +103,20 @@ export default function AdminCampaigns() {
   const openCreate = () => {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setImageUrlDraft('');
     setImageError('');
     setModalOpen(true);
   };
 
   const openEdit = (c) => {
     setEditing(c);
+    setImageUrlDraft('');
     setImageError('');
+    const existingImages = Array.isArray(c.image_urls) && c.image_urls.length > 0
+      ? c.image_urls.slice(0, MAX_IMAGES)
+      : c.image_url
+      ? [c.image_url]
+      : [];
     setForm({
       title: c.title,
       category: c.category,
@@ -114,7 +125,7 @@ export default function AdminCampaigns() {
       deadline: c.deadline,
       status: c.status,
       location: c.location || '',
-      image_url: c.image_url || '',
+      image_urls: existingImages,
       unit_cost: Number(c.unit_cost) > 0 ? String(c.unit_cost) : '',
       unit_label: c.unit_label || '',
     });
@@ -122,27 +133,79 @@ export default function AdminCampaigns() {
   };
 
   const handleImageUpload = async (e) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
+    if (!files.length) return;
     setImageError('');
-    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
-      setImageError('Please select a PNG, JPG, WEBP, or GIF image.');
+
+    const remaining = MAX_IMAGES - form.image_urls.length;
+    if (remaining <= 0) {
+      setImageError(`Maximum ${MAX_IMAGES} images allowed per campaign.`);
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setImageError('Original file must be under 10 MB.');
-      return;
+
+    const toProcess = files.slice(0, remaining);
+    if (files.length > remaining) {
+      setImageError(`Only ${remaining} more image${remaining === 1 ? '' : 's'} can be added (max ${MAX_IMAGES}).`);
     }
+
     setUploadingImage(true);
     try {
-      const dataUrl = await compressImageToDataUrl(file);
-      setForm((f) => ({ ...f, image_url: dataUrl }));
+      const added = [];
+      for (const file of toProcess) {
+        if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+          throw new Error(`"${file.name}" is not a PNG, JPG, WEBP, or GIF image.`);
+        }
+        if (file.size > 10 * 1024 * 1024) {
+          throw new Error(`"${file.name}" must be under 10 MB.`);
+        }
+        added.push(await compressImageToDataUrl(file));
+      }
+      setForm((f) => ({
+        ...f,
+        image_urls: [...f.image_urls, ...added].slice(0, MAX_IMAGES),
+      }));
     } catch (err) {
       setImageError(err.message);
     } finally {
       setUploadingImage(false);
     }
+  };
+
+  const handleAddImageUrl = () => {
+    setImageError('');
+    const url = imageUrlDraft.trim();
+    if (!url) return;
+    if (form.image_urls.length >= MAX_IMAGES) {
+      setImageError(`Maximum ${MAX_IMAGES} images allowed per campaign.`);
+      return;
+    }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Invalid protocol');
+      }
+    } catch {
+      setImageError('Please enter a valid https:// or http:// image URL.');
+      return;
+    }
+    setForm((f) => ({ ...f, image_urls: [...f.image_urls, url].slice(0, MAX_IMAGES) }));
+    setImageUrlDraft('');
+  };
+
+  const removeImage = (idx) => {
+    setImageError('');
+    setForm((f) => ({ ...f, image_urls: f.image_urls.filter((_u, i) => i !== idx) }));
+  };
+
+  const moveImage = (idx, delta) => {
+    setForm((f) => {
+      const next = [...f.image_urls];
+      const target = idx + delta;
+      if (target < 0 || target >= next.length) return f;
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return { ...f, image_urls: next };
+    });
   };
 
   const handleSave = async (e) => {
@@ -151,7 +214,8 @@ export default function AdminCampaigns() {
     setImageError('');
     const payload = {
       ...form,
-      image_url: (form.image_url || '').trim(),
+      image_url: form.image_urls[0] || '',
+      image_urls: form.image_urls.slice(0, MAX_IMAGES),
       unit_cost: form.unit_cost === '' ? 0 : Number(form.unit_cost),
       unit_label: (form.unit_label || '').trim(),
     };
@@ -240,6 +304,7 @@ export default function AdminCampaigns() {
                 <CampaignArt
                   imageKey={c.image_key}
                   imageUrl={c.image_url}
+                  imageUrls={c.image_urls}
                   category={c.category}
                   alt={c.title}
                   className="h-36"
@@ -391,54 +456,121 @@ export default function AdminCampaigns() {
             )}
           </div>
 
-          {/* Campaign Cover Image */}
+          {/* Campaign Image Slides (Max 5) */}
           <div className="rounded-xl border border-line bg-canvas p-4">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="campaign-image-url" className="label-text !mb-0 flex items-center gap-1.5">
-                <ImagePlus className="h-3.5 w-3.5 text-brand-700" /> Campaign Image
-              </label>
-              <label className="btn-secondary cursor-pointer !py-1 !px-3 text-xs">
+              <div className="flex items-center gap-2">
+                <label htmlFor="campaign-image-url" className="label-text !mb-0 flex items-center gap-1.5">
+                  <ImagePlus className="h-3.5 w-3.5 text-brand-700" /> Campaign Image Slides
+                </label>
+                <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-bold text-brand-800">
+                  {form.image_urls.length} / {MAX_IMAGES}
+                </span>
+              </div>
+              <label
+                className={`btn-secondary !py-1 !px-3 text-xs ${
+                  form.image_urls.length >= MAX_IMAGES ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+                }`}
+              >
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  disabled={form.image_urls.length >= MAX_IMAGES || uploadingImage}
                   onChange={handleImageUpload}
                   className="hidden"
                 />
-                {uploadingImage ? 'Compressing...' : 'Upload Photo'}
+                {uploadingImage ? 'Compressing...' : 'Upload Photos'}
               </label>
             </div>
-            <input
-              id="campaign-image-url"
-              type="text"
-              className="input-field"
-              value={form.image_url?.startsWith('data:') ? '' : form.image_url}
-              onChange={(e) => {
-                setImageError('');
-                setForm({ ...form, image_url: e.target.value });
-              }}
-              placeholder={
-                form.image_url?.startsWith('data:')
-                  ? 'Uploaded photo attached (enter URL to replace)'
-                  : 'Paste https:// image URL or click Upload Photo'
-              }
-            />
+
+            <div className="flex gap-2">
+              <input
+                id="campaign-image-url"
+                type="text"
+                disabled={form.image_urls.length >= MAX_IMAGES}
+                className="input-field flex-1"
+                value={imageUrlDraft}
+                onChange={(e) => {
+                  setImageError('');
+                  setImageUrlDraft(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddImageUrl();
+                  }
+                }}
+                placeholder={
+                  form.image_urls.length >= MAX_IMAGES
+                    ? 'Maximum 5 images added'
+                    : 'Paste https:// image URL and click Add'
+                }
+              />
+              <button
+                type="button"
+                onClick={handleAddImageUrl}
+                disabled={form.image_urls.length >= MAX_IMAGES || !imageUrlDraft.trim()}
+                className="btn-secondary shrink-0 !px-3 text-xs"
+              >
+                Add
+              </button>
+            </div>
+
             {imageError && <p className="mt-1.5 text-xs font-medium text-rose-700">{imageError}</p>}
-            {form.image_url && (
-              <div className="relative mt-3 overflow-hidden rounded-xl border border-line">
-                <img
-                  src={form.image_url}
-                  alt="Campaign preview"
-                  className="h-36 w-full object-cover"
-                />
-                <button
-                  type="button"
-                  onClick={() => setForm({ ...form, image_url: '' })}
-                  className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/65 px-2.5 py-1 text-xs font-semibold text-white hover:bg-black/80"
-                >
-                  <X className="h-3.5 w-3.5" /> Remove
-                </button>
+
+            {form.image_urls.length > 0 && (
+              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {form.image_urls.map((src, idx) => (
+                  <div
+                    key={`${src.slice(0, 40)}-${idx}`}
+                    className="group relative overflow-hidden rounded-xl border border-line bg-white"
+                  >
+                    <img
+                      src={src}
+                      alt={`Slide ${idx + 1}`}
+                      className="h-24 w-full object-cover"
+                    />
+                    <span className="absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      {idx === 0 ? 'Slide 1 (Cover)' : `Slide ${idx + 1}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeImage(idx)}
+                      aria-label={`Remove slide ${idx + 1}`}
+                      className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-rose-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                    {form.image_urls.length > 1 && (
+                      <div className="absolute bottom-1.5 right-1.5 flex gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveImage(idx, -1)}
+                          aria-label={`Move slide ${idx + 1} left`}
+                          className="flex h-6 w-6 items-center justify-center rounded bg-black/65 text-white hover:bg-black/85 disabled:opacity-30"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === form.image_urls.length - 1}
+                          onClick={() => moveImage(idx, 1)}
+                          aria-label={`Move slide ${idx + 1} right`}
+                          className="flex h-6 w-6 items-center justify-center rounded bg-black/65 text-white hover:bg-black/85 disabled:opacity-30"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
+            <p className="mt-2 text-[11px] text-muted">
+              Add up to 5 photos. Slide 1 is the cover image shown first on campaign cards.
+            </p>
           </div>
 
           <div>

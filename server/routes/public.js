@@ -4,6 +4,24 @@ import { getDb } from '../db.js';
 
 const router = express.Router();
 
+function hydrateCampaignImages(row) {
+  if (!row) return row;
+  let list = [];
+  if (row.image_urls) {
+    try {
+      const parsed = JSON.parse(row.image_urls);
+      if (Array.isArray(parsed)) list = parsed.filter((u) => typeof u === 'string' && u.trim());
+    } catch {
+      list = [];
+    }
+  }
+  if (list.length === 0 && row.image_url && row.image_url.trim()) {
+    list = [row.image_url.trim()];
+  }
+  const sliced = list.slice(0, 5);
+  return { ...row, image_url: sliced[0] || '', image_urls: sliced };
+}
+
 // Public organization metadata & real-time transparency KPIs (no PII exposed!)
 router.get('/overview', (_req, res) => {
   const db = getDb();
@@ -79,7 +97,7 @@ router.get('/campaigns', (req, res) => {
   const campaigns = db
     .prepare(
       `SELECT c.id, c.title, c.category, c.description, c.target_amount, c.raised_amount,
-              c.deadline, c.status, c.location, c.image_key, c.image_url, c.unit_cost, c.unit_label, c.created_at,
+              c.deadline, c.status, c.location, c.image_key, c.image_url, c.image_urls, c.unit_cost, c.unit_label, c.created_at,
               (SELECT COUNT(*) FROM donations d WHERE d.campaign_id = c.id) AS donor_count,
               (SELECT COALESCE(SUM(ex.amount), 0) FROM expenses ex WHERE ex.campaign_id = c.id) AS utilized_amount,
               (SELECT COUNT(*) FROM aid_distributions ad WHERE ad.campaign_id = c.id) AS aid_count
@@ -87,7 +105,8 @@ router.get('/campaigns', (req, res) => {
        ${where}
        ORDER BY CASE c.status WHEN 'active' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, c.created_at DESC`
     )
-    .all(...params);
+    .all(...params)
+    .map(hydrateCampaignImages);
 
   res.json({ campaigns });
 });
@@ -103,7 +122,7 @@ router.get('/campaigns/:id', (req, res) => {
   const campaign = db
     .prepare(
       `SELECT c.id, c.title, c.category, c.description, c.target_amount, c.raised_amount,
-              c.deadline, c.status, c.location, c.image_key, c.image_url, c.unit_cost, c.unit_label, c.created_at, c.updated_at,
+              c.deadline, c.status, c.location, c.image_key, c.image_url, c.image_urls, c.unit_cost, c.unit_label, c.created_at, c.updated_at,
               (SELECT COUNT(*) FROM donations d WHERE d.campaign_id = c.id) AS donor_count,
               (SELECT COALESCE(SUM(ex.amount), 0) FROM expenses ex WHERE ex.campaign_id = c.id) AS utilized_amount,
               (SELECT COUNT(DISTINCT ad.beneficiary_id) FROM aid_distributions ad WHERE ad.campaign_id = c.id) AS beneficiary_count,
@@ -116,6 +135,8 @@ router.get('/campaigns/:id', (req, res) => {
   if (!campaign) {
     return res.status(404).json({ error: 'Campaign not found.' });
   }
+
+  const hydratedCampaign = hydrateCampaignImages(campaign);
 
   const updates = db
     .prepare(
@@ -159,7 +180,7 @@ router.get('/campaigns/:id', (req, res) => {
     )
     .all(id);
 
-  res.json({ campaign, updates, recentSupporters, expenseBreakdown, events });
+  res.json({ campaign: hydratedCampaign, updates, recentSupporters, expenseBreakdown, events });
 });
 
 // Public upcoming events list

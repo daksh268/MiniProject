@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Droplets,
   HeartPulse,
   ShieldAlert,
@@ -54,31 +56,160 @@ const THEMES = {
   },
 };
 
-export default function CampaignArt({ imageKey = 'education', imageUrl = '', category, alt = '', className = 'h-44' }) {
-  const [imgError, setImgError] = useState(false);
+export default function CampaignArt({
+  imageKey = 'education',
+  imageUrl = '',
+  imageUrls = [],
+  category,
+  alt = '',
+  className = 'h-44',
+}) {
+  const [failedSet, setFailedSet] = useState(() => new Set());
+  const [index, setIndex] = useState(0);
+  const touchStartX = useRef(null);
+
+  const normalizedList = useMemo(() => {
+    const arr = Array.isArray(imageUrls) && imageUrls.length > 0
+      ? imageUrls
+      : imageUrl
+      ? [imageUrl]
+      : [];
+    return arr
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter(Boolean)
+      .slice(0, 5);
+  }, [imageUrls, imageUrl]);
+
+  const validSlides = useMemo(
+    () => normalizedList.filter((u) => !failedSet.has(u)),
+    [normalizedList, failedSet]
+  );
 
   useEffect(() => {
-    setImgError(false);
-  }, [imageUrl]);
+    setFailedSet(new Set());
+    setIndex(0);
+  }, [normalizedList.join('|')]);
+
+  useEffect(() => {
+    if (index >= validSlides.length && validSlides.length > 0) {
+      setIndex(0);
+    }
+  }, [index, validSlides.length]);
 
   const theme = THEMES[imageKey] || THEMES.education;
   const Icon = theme.Icon;
-  const showPhoto = Boolean(imageUrl && imageUrl.trim() && !imgError);
 
-  if (showPhoto) {
+  if (validSlides.length > 0) {
+    const multiple = validSlides.length > 1;
+    const goPrev = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIndex((i) => (i - 1 + validSlides.length) % validSlides.length);
+    };
+    const goNext = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIndex((i) => (i + 1) % validSlides.length);
+    };
+    const goTo = (e, target) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIndex(target);
+    };
+
+    const onTouchStart = (e) => {
+      touchStartX.current = e.touches[0]?.clientX ?? null;
+    };
+    const onTouchEnd = (e) => {
+      if (!multiple || touchStartX.current === null) return;
+      const dx = (e.changedTouches[0]?.clientX ?? touchStartX.current) - touchStartX.current;
+      touchStartX.current = null;
+      if (Math.abs(dx) > 40) {
+        if (dx < 0) setIndex((i) => (i + 1) % validSlides.length);
+        else setIndex((i) => (i - 1 + validSlides.length) % validSlides.length);
+      }
+    };
+
     return (
-      <div className={`relative overflow-hidden bg-stone-200 ${className}`}>
-        <img
-          src={imageUrl}
-          alt={alt || category || 'Campaign cover'}
-          onError={() => setImgError(true)}
-          className="h-full w-full object-cover"
-        />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent" />
+      <div
+        className={`group relative overflow-hidden bg-stone-200 select-none ${className}`}
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+      >
+        {/* Sliding track */}
+        <div
+          className="flex h-full w-full transition-transform duration-500 ease-out"
+          style={{ transform: `translateX(-${index * 100}%)` }}
+        >
+          {validSlides.map((src, i) => (
+            <img
+              key={`${src.slice(0, 48)}-${i}`}
+              src={src}
+              alt={`${alt || category || 'Campaign'} — slide ${i + 1}`}
+              onError={() =>
+                setFailedSet((prev) => {
+                  const next = new Set(prev);
+                  next.add(src);
+                  return next;
+                })
+              }
+              className="h-full w-full shrink-0 object-cover"
+            />
+          ))}
+        </div>
+
+        {/* Gradient scrim */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-black/10" />
+
+        {/* Slide counter badge */}
+        {multiple && (
+          <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm">
+            {index + 1} / {validSlides.length}
+          </span>
+        )}
+
+        {/* Category pill */}
         {category && (
           <span className="absolute bottom-3 left-3 rounded-full bg-black/55 px-3 py-0.5 text-[11px] font-semibold uppercase tracking-widest text-white backdrop-blur-sm">
             {category}
           </span>
+        )}
+
+        {/* Prev / Next arrows */}
+        {multiple && (
+          <>
+            <button
+              type="button"
+              onClick={goPrev}
+              aria-label="Previous campaign image"
+              className="absolute left-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white opacity-90 backdrop-blur-sm transition-all hover:bg-black/70 sm:opacity-0 sm:group-hover:opacity-100"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={goNext}
+              aria-label="Next campaign image"
+              className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white opacity-90 backdrop-blur-sm transition-all hover:bg-black/70 sm:opacity-0 sm:group-hover:opacity-100"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+
+            {/* Pagination dots */}
+            <div className="absolute bottom-3 right-3 flex items-center gap-1.5 rounded-full bg-black/35 px-2 py-1 backdrop-blur-sm">
+              {validSlides.map((_u, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={(e) => goTo(e, i)}
+                  aria-label={`View slide ${i + 1}`}
+                  className={`h-1.5 rounded-full transition-all ${
+                    i === index ? 'w-4 bg-white' : 'w-1.5 bg-white/55 hover:bg-white/85'
+                  }`}
+                />
+              ))}
+            </div>
+          </>
         )}
       </div>
     );

@@ -41,6 +41,7 @@ CREATE TABLE campaigns (
   location VARCHAR(200) NOT NULL DEFAULT '',
   image_key VARCHAR(40) NOT NULL DEFAULT 'education',
   image_url MEDIUMTEXT NULL,
+  image_urls JSON NULL,
   unit_cost DECIMAL(12,2) NOT NULL DEFAULT 0.00 CHECK (unit_cost >= 0),
   unit_label VARCHAR(100) NOT NULL DEFAULT '',
   created_by BIGINT NULL,

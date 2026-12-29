@@ -224,7 +224,14 @@ export default function PublicHome() {
               return (
                 <article key={c.id} className="card flex flex-col overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-elevated">
                   <div className="relative">
-                    <CampaignArt imageKey={c.image_key} imageUrl={c.image_url} category={c.category} alt={c.title} className="h-44" />
+                    <CampaignArt
+                      imageKey={c.image_key}
+                      imageUrl={c.image_url}
+                      imageUrls={c.image_urls}
+                      category={c.category}
+                      alt={c.title}
+                      className="h-44"
+                    />
                     <div className="absolute right-3 top-3">
                       <Badge status={c.status} className="shadow-sm" />
                     </div>

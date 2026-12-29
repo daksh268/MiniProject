@@ -31,6 +31,35 @@ function isSafeImageUrl(val) {
   }
 }
 
+const MAX_CAMPAIGN_IMAGES = 5;
+
+function parseImageUrls(row) {
+  if (!row) return [];
+  let parsed = [];
+  if (row.image_urls) {
+    try {
+      const arr = JSON.parse(row.image_urls);
+      if (Array.isArray(arr)) parsed = arr.filter((u) => typeof u === 'string' && u.trim());
+    } catch {
+      parsed = [];
+    }
+  }
+  if (parsed.length === 0 && row.image_url && row.image_url.trim()) {
+    parsed = [row.image_url.trim()];
+  }
+  return parsed.slice(0, MAX_CAMPAIGN_IMAGES);
+}
+
+function hydrateCampaign(row) {
+  if (!row) return row;
+  const imageUrls = parseImageUrls(row);
+  return {
+    ...row,
+    image_url: imageUrls[0] || '',
+    image_urls: imageUrls,
+  };
+}
+
 const campaignSchema = z.object({
   title: z.string().min(4, 'Title must be at least 4 characters').max(200),
   category: z.enum(CATEGORIES),
@@ -46,9 +75,27 @@ const campaignSchema = z.object({
     .optional()
     .default('')
     .refine(isSafeImageUrl, 'Image must be a valid https:// URL or PNG/JPG/WEBP/GIF upload'),
+  image_urls: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(1_500_000, 'Each image must be under ~1.1 MB after compression')
+        .refine(isSafeImageUrl, 'Every image must be a valid https:// URL or PNG/JPG/WEBP/GIF upload')
+    )
+    .max(MAX_CAMPAIGN_IMAGES, `Maximum ${MAX_CAMPAIGN_IMAGES} images are allowed per campaign`)
+    .optional(),
   unit_cost: z.coerce.number().min(0, 'Unit expense cannot be negative').max(10_000_000).optional().default(0),
   unit_label: z.string().max(100, 'Unit label must be under 100 characters').optional().default(''),
 });
+
+function resolveImageList(d) {
+  if (Array.isArray(d.image_urls)) {
+    return d.image_urls.map((u) => u.trim()).filter(Boolean).slice(0, MAX_CAMPAIGN_IMAGES);
+  }
+  const single = (d.image_url || '').trim();
+  return single ? [single] : [];
+}
 
 const statusSchema = z.object({
   status: z.enum(['active', 'paused', 'closed']),
@@ -78,11 +125,13 @@ router.post('/', authenticate, authorize('admin'), validate(campaignSchema), (re
   const db = getDb();
   const d = req.validated;
   const imgKey = d.image_key || defaultImageKey(d.category);
+  const imageList = resolveImageList(d);
+  const coverUrl = imageList[0] || '';
 
   const info = db
     .prepare(
-      `INSERT INTO campaigns (title, category, description, target_amount, deadline, status, location, image_key, image_url, unit_cost, unit_label, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO campaigns (title, category, description, target_amount, deadline, status, location, image_key, image_url, image_urls, unit_cost, unit_label, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       cleanText(d.title),
@@ -93,13 +142,16 @@ router.post('/', authenticate, authorize('admin'), validate(campaignSchema), (re
       d.status,
       cleanText(d.location),
       imgKey,
-      (d.image_url || '').trim(),
+      coverUrl,
+      JSON.stringify(imageList),
       Number(d.unit_cost || 0),
       cleanText(d.unit_label),
       req.user.id
     );
 
-  const campaign = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(info.lastInsertRowid);
+  const campaign = hydrateCampaign(
+    db.prepare('SELECT * FROM campaigns WHERE id = ?').get(info.lastInsertRowid)
+  );
   logAudit({
     userId: req.user.id,
     userRole: req.user.role,
@@ -120,11 +172,13 @@ router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), (
 
   const d = req.validated;
   const imgKey = d.image_key || defaultImageKey(d.category);
+  const imageList = resolveImageList(d);
+  const coverUrl = imageList[0] || '';
 
   db.prepare(
     `UPDATE campaigns
      SET title = ?, category = ?, description = ?, target_amount = ?, deadline = ?,
-         status = ?, location = ?, image_key = ?, image_url = ?, unit_cost = ?, unit_label = ?,
+         status = ?, location = ?, image_key = ?, image_url = ?, image_urls = ?, unit_cost = ?, unit_label = ?,
          updated_at = datetime('now')
      WHERE id = ?`
   ).run(
@@ -136,13 +190,14 @@ router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), (
     d.status,
     cleanText(d.location),
     imgKey,
-    (d.image_url || '').trim(),
+    coverUrl,
+    JSON.stringify(imageList),
     Number(d.unit_cost || 0),
     cleanText(d.unit_label),
     id
   );
 
-  const campaign = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+  const campaign = hydrateCampaign(db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id));
   logAudit({
     userId: req.user.id,
     userRole: req.user.role,

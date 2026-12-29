@@ -102,7 +102,14 @@ export default function CampaignDetail() {
         <div className="grid gap-8 lg:grid-cols-12">
           <div className="space-y-6 lg:col-span-8">
             <div className="card overflow-hidden">
-              <CampaignArt imageKey={campaign.image_key} imageUrl={campaign.image_url} category={campaign.category} alt={campaign.title} className="h-60 sm:h-72" />
+              <CampaignArt
+                imageKey={campaign.image_key}
+                imageUrl={campaign.image_url}
+                imageUrls={campaign.image_urls}
+                category={campaign.category}
+                alt={campaign.title}
+                className="h-60 sm:h-72"
+              />
               <div className="p-6 sm:p-8">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge status={campaign.status} />
