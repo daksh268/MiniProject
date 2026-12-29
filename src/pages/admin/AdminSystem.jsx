@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   DatabaseBackup,
   Download,
+  Search,
   ShieldAlert,
   UserPlus,
 } from 'lucide-react';
@@ -15,6 +16,8 @@ import { formatBytes, formatDateTime } from '../../lib/format.js';
 export default function AdminSystem() {
   const [tab, setTab] = useState('backups');
   const [users, setUsers] = useState([]);
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [userSearch, setUserSearch] = useState('');
   const [auditLogs, setAuditLogs] = useState([]);
   const [backupState, setBackupState] = useState({ backups: [], intervalMinutes: 360, retentionCount: 20 });
   const [creatingBackup, setCreatingBackup] = useState(false);
@@ -168,39 +171,105 @@ export default function AdminSystem() {
         </div>
       )}
 
-      {tab === 'users' && (
-        <div className="card mt-4 overflow-x-auto">
-          <table className="w-full min-w-[720px]">
-            <thead className="border-b border-line bg-canvas">
-              <tr>
-                <th className="table-th">Name</th>
-                <th className="table-th">Email</th>
-                <th className="table-th">Role</th>
-                <th className="table-th">Status</th>
-                <th className="table-th">Created</th>
-                <th className="table-th text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {users.map((u) => (
-                <tr key={u.id} className="hover:bg-canvas/60">
-                  <td className="table-td font-semibold text-ink">{u.name}</td>
-                  <td className="table-td text-xs text-muted">{u.email}</td>
-                  <td className="table-td"><Badge status={u.role} /></td>
-                  <td className="table-td"><Badge status={u.status} /></td>
-                  <td className="table-td text-xs text-muted">{formatDateTime(u.created_at)}</td>
-                  <td className="table-td text-right">
-                    <button onClick={() => toggleStatus(u)} className="btn-ghost !py-1.5 !px-2.5 text-xs">
-                      <ShieldAlert className="h-3.5 w-3.5" />
-                      {u.status === 'active' ? 'Suspend' : 'Reactivate'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {tab === 'users' && (() => {
+        const counts = {
+          all: users.length,
+          admin: users.filter((u) => u.role === 'admin').length,
+          volunteer: users.filter((u) => u.role === 'volunteer').length,
+          staff: users.filter((u) => u.role === 'staff').length,
+          donor: users.filter((u) => u.role === 'donor').length,
+        };
+        const q = userSearch.trim().toLowerCase();
+        const filteredUsers = users.filter((u) => {
+          const matchRole = roleFilter === 'all' || u.role === roleFilter;
+          const matchQuery =
+            !q ||
+            u.name.toLowerCase().includes(q) ||
+            u.email.toLowerCase().includes(q) ||
+            String(u.phone || '').toLowerCase().includes(q);
+          return matchRole && matchQuery;
+        });
+
+        return (
+          <div className="mt-4 space-y-3">
+            {/* Role Filter Pills + Search */}
+            <div className="card flex flex-wrap items-center justify-between gap-3 p-3.5">
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'admin', label: 'Admin' },
+                  { id: 'volunteer', label: 'Volunteer' },
+                  { id: 'staff', label: 'Staff' },
+                  { id: 'donor', label: 'Donor' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRoleFilter(opt.id)}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                      roleFilter === opt.id
+                        ? 'border-brand-700 bg-brand-700 text-white shadow-sm'
+                        : 'border-line bg-white text-muted hover:border-brand-300 hover:text-ink'
+                    }`}
+                  >
+                    {opt.label} ({counts[opt.id]})
+                  </button>
+                ))}
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                <input
+                  type="text"
+                  className="input-field pl-9 !py-2"
+                  placeholder="Search name, email or phone..."
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="card overflow-x-auto">
+              <table className="w-full min-w-[720px]">
+                <thead className="border-b border-line bg-canvas">
+                  <tr>
+                    <th className="table-th">Name</th>
+                    <th className="table-th">Email</th>
+                    <th className="table-th">Role</th>
+                    <th className="table-th">Status</th>
+                    <th className="table-th">Created</th>
+                    <th className="table-th text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {filteredUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-sm text-muted">
+                        No users match the selected role filter or search.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredUsers.map((u) => (
+                      <tr key={u.id} className="hover:bg-canvas/60">
+                        <td className="table-td font-semibold text-ink">{u.name}</td>
+                        <td className="table-td text-xs text-muted">{u.email}</td>
+                        <td className="table-td"><Badge status={u.role} /></td>
+                        <td className="table-td"><Badge status={u.status} /></td>
+                        <td className="table-td text-xs text-muted">{formatDateTime(u.created_at)}</td>
+                        <td className="table-td text-right">
+                          <button onClick={() => toggleStatus(u)} className="btn-ghost !py-1.5 !px-2.5 text-xs">
+                            <ShieldAlert className="h-3.5 w-3.5" />
+                            {u.status === 'active' ? 'Suspend' : 'Reactivate'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {tab === 'audit' && (
         <div className="card mt-4 overflow-x-auto">
