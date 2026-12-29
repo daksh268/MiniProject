@@ -28,6 +28,14 @@ import { daysLeft, formatDate, formatINR, percent } from '../lib/format.js';
 
 const CATEGORIES = ['All', 'Education', 'Healthcare', 'Clean Water', 'Food & Nutrition', 'Relief', 'Environment'];
 
+const HERO_SLIDES = [
+  { src: '/hero/hero-1.jpg', alt: 'Community tree plantation drive' },
+  { src: '/hero/hero-2.jpg', alt: 'Volunteers serving hot nutritious meals to children' },
+  { src: '/hero/hero-3.jpg', alt: 'Outdoor education and learning session with children' },
+  { src: '/hero/hero-4.jpg', alt: 'Free rural healthcare and pediatric checkup camp' },
+  { src: '/hero/hero-5.jpg', alt: 'Smiling children supported by VTS NGO programs' },
+];
+
 export default function PublicHome() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -38,6 +46,14 @@ export default function PublicHome() {
   const [loading, setLoading] = useState(true);
   const [donateCampaignId, setDonateCampaignId] = useState(null);
   const [receipt, setReceipt] = useState(null);
+  const [heroSlide, setHeroSlide] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setHeroSlide((i) => (i + 1) % HERO_SLIDES.length);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, []);
 
   const loadData = async () => {
     try {
@@ -85,10 +101,25 @@ export default function PublicHome() {
     <div className="min-h-screen bg-canvas">
       <PublicNavbar />
 
-      {/* Editorial Hero Section */}
-      <section className="relative overflow-hidden border-b border-line bg-gradient-to-br from-brand-900 via-brand-800 to-brand-700 text-white">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-96 w-96 rounded-full bg-warm-400/15 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 left-10 h-80 w-80 rounded-full bg-brand-400/20 blur-3xl" />
+      {/* Editorial Hero Section with Auto-Advancing 2s Background Slideshow */}
+      <section className="relative overflow-hidden border-b border-line bg-brand-900 text-white">
+        {/* Background Image Slides */}
+        <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+          {HERO_SLIDES.map((slide, idx) => (
+            <img
+              key={slide.src}
+              src={slide.src}
+              alt={slide.alt}
+              className={`absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-700 ease-in-out ${
+                idx === heroSlide ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          ))}
+          {/* Dark teal overlay so text and stat cards stay crisp and legible */}
+          <div className="absolute inset-0 bg-gradient-to-br from-brand-900/90 via-brand-900/75 to-brand-800/65" />
+          <div className="absolute -right-24 -top-24 h-96 w-96 rounded-full bg-warm-400/15 blur-3xl" />
+          <div className="absolute -bottom-24 left-10 h-80 w-80 rounded-full bg-brand-400/20 blur-3xl" />
+        </div>
 
         <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 py-16 sm:px-6 lg:grid-cols-12 lg:px-8 lg:py-24">
           <div className="lg:col-span-7">
@@ -162,6 +193,23 @@ export default function PublicHome() {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Hero Slideshow Indicator Dots */}
+        <div className="relative z-10 flex justify-center gap-2 pb-5">
+          {HERO_SLIDES.map((slide, idx) => (
+            <button
+              key={slide.src}
+              type="button"
+              onClick={() => setHeroSlide(idx)}
+              aria-label={`Show hero slide ${idx + 1}: ${slide.alt}`}
+              className={`h-2 rounded-full transition-all duration-300 ${
+                idx === heroSlide
+                  ? 'w-7 bg-warm-200'
+                  : 'w-2 bg-white/45 hover:bg-white/80'
+              }`}
+            />
+          ))}
         </div>
       </section>
 
