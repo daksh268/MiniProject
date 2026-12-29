@@ -61,6 +61,8 @@ CREATE TABLE donations (
   is_anonymous TINYINT(1) NOT NULL DEFAULT 0,
   note VARCHAR(500) NOT NULL DEFAULT '',
   status ENUM('confirmed') NOT NULL DEFAULT 'confirmed',
+  payment_order_id VARCHAR(80) NOT NULL DEFAULT '',
+  payment_gateway_id VARCHAR(80) NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (donor_id) REFERENCES users(id),
   FOREIGN KEY (campaign_id) REFERENCES campaigns(id)

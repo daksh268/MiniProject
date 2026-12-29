@@ -86,6 +86,8 @@ export function initDb() {
       is_anonymous INTEGER NOT NULL DEFAULT 0 CHECK(is_anonymous IN (0, 1)),
       note TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'confirmed' CHECK(status IN ('confirmed')),
+      payment_order_id TEXT NOT NULL DEFAULT '',
+      payment_gateway_id TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -252,6 +254,16 @@ export function initDb() {
   }
   if (!campaignCols.has('unit_label')) {
     db.exec(`ALTER TABLE campaigns ADD COLUMN unit_label TEXT NOT NULL DEFAULT ''`);
+  }
+
+  const donationCols = new Set(
+    db.prepare(`PRAGMA table_info(donations)`).all().map((c) => c.name)
+  );
+  if (!donationCols.has('payment_order_id')) {
+    db.exec(`ALTER TABLE donations ADD COLUMN payment_order_id TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!donationCols.has('payment_gateway_id')) {
+    db.exec(`ALTER TABLE donations ADD COLUMN payment_gateway_id TEXT NOT NULL DEFAULT ''`);
   }
 
   dbInstance = db;

@@ -1,19 +1,31 @@
 import React, { useEffect, useState } from 'react';
 import { Heart, Lock, Minus, Plus, ShieldCheck } from 'lucide-react';
 import Modal from './Modal.jsx';
+import RazorpayCheckoutModal from './RazorpayCheckoutModal.jsx';
 import { apiFetch } from '../lib/api.js';
 import { formatINR } from '../lib/format.js';
 
 const PRESET_AMOUNTS = [500, 1500, 5000, 10000, 25000];
+
+function loadRazorpayScript() {
+  return new Promise((resolve) => {
+    if (window.Razorpay) return resolve(true);
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 export default function DonateModal({ open, onClose, campaigns = [], initialCampaignId = '', onSuccess }) {
   const [campaignId, setCampaignId] = useState(initialCampaignId ? String(initialCampaignId) : '');
   const [amount, setAmount] = useState('1500');
   const [unitQtyInput, setUnitQtyInput] = useState('');
   const [donationType, setDonationType] = useState('one-time');
-  const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [note, setNote] = useState('');
+  const [checkoutOrder, setCheckoutOrder] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -56,19 +68,58 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
 
     setSubmitting(true);
     try {
-      const res = await apiFetch('/donations', {
+      const order = await apiFetch('/payments/create-order', {
         method: 'POST',
         body: {
           campaign_id: campaignId ? Number(campaignId) : null,
           amount: numAmount,
           donation_type: donationType,
-          payment_method: paymentMethod,
           is_anonymous: isAnonymous,
           note,
         },
       });
-      onSuccess?.(res);
-      onClose?.();
+
+      if (order.mode === 'razorpay_live') {
+        const loaded = await loadRazorpayScript();
+        if (!loaded || !window.Razorpay) {
+          throw new Error('Could not load Razorpay Checkout. Please check your internet connection.');
+        }
+        const rzp = new window.Razorpay({
+          key: order.keyId,
+          amount: order.amountPaise,
+          currency: order.currency,
+          name: order.org?.name || 'VTS NGO',
+          description: order.campaignTitle,
+          order_id: order.orderId,
+          prefill: order.prefill,
+          theme: { color: '#134E4A' },
+          handler: async (response) => {
+            try {
+              const verified = await apiFetch('/payments/verify', {
+                method: 'POST',
+                body: {
+                  order_id: response.razorpay_order_id,
+                  payment_id: response.razorpay_payment_id,
+                  signature: response.razorpay_signature,
+                  order_token: order.orderToken,
+                  payment_method: 'UPI',
+                },
+              });
+              onSuccess?.(verified);
+              onClose?.();
+            } catch (err) {
+              setError(err.message);
+            }
+          },
+          modal: {
+            ondismiss: () => setError('Payment cancelled before completion.'),
+          },
+        });
+        rzp.open();
+      } else {
+        // Launch Razorpay-style Test Checkout sheet
+        setCheckoutOrder(order);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -77,13 +128,14 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
   };
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Make a Tax-Deductible Donation"
-      subtitle="Confirmed entries generate a unique Transaction ID & downloadable 80G receipt."
-      size="md"
-    >
+    <>
+      <Modal
+        open={open && !checkoutOrder}
+        onClose={onClose}
+        title="Make a Tax-Deductible Donation"
+        subtitle="Proceed to secure Razorpay-style checkout (UPI, Card, NetBanking, Wallet) for instant 80G receipt."
+        size="md"
+      >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">
@@ -234,26 +286,6 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
         </div>
 
         <div>
-          <label className="label-text">Payment Method</label>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {['UPI', 'Card', 'Net Banking', 'Bank Transfer'].map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setPaymentMethod(m)}
-                className={`rounded-xl border px-2 py-2 text-xs font-semibold transition-all ${
-                  paymentMethod === m
-                    ? 'border-brand-700 bg-brand-50 text-brand-900'
-                    : 'border-line bg-white text-muted hover:text-ink'
-                }`}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
           <label className="label-text">Optional Dedication / Note</label>
           <input
             type="text"
@@ -278,20 +310,30 @@ export default function DonateModal({ open, onClose, campaigns = [], initialCamp
         <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
           <span>
-            This portal records simulated confirmed donations in an <strong>immutable financial ledger</strong>{' '}
-            protected by database triggers (SRS Constraint 2.4).
+            Supports <strong>UPI / QR, Debit &amp; Credit Cards, Netbanking &amp; Wallets</strong> via HMAC-verified checkout. Confirmed donations lock permanently in the immutable ledger.
           </span>
         </div>
 
         <button type="submit" disabled={submitting} className="btn-warm w-full py-3 text-sm">
           <Heart className="h-4 w-4" />
-          {submitting ? 'Confirming Transaction...' : `Confirm ${formatINR(Number(amount || 0))} Donation`}
+          {submitting ? 'Preparing Checkout...' : `Proceed to Pay ${formatINR(Number(amount || 0))}`}
         </button>
 
         <p className="flex items-center justify-center gap-1 text-[11px] text-muted">
-          <Lock className="h-3 w-3" /> Encrypted session • Instant automated tax receipt
+          <Lock className="h-3 w-3" /> Razorpay-Compatible Checkout • Instant automated 80G receipt
         </p>
       </form>
     </Modal>
+
+    <RazorpayCheckoutModal
+      order={checkoutOrder}
+      onClose={() => setCheckoutOrder(null)}
+      onVerified={(res) => {
+        setCheckoutOrder(null);
+        onSuccess?.(res);
+        onClose?.();
+      }}
+    />
+    </>
   );
 }

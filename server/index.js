@@ -16,6 +16,7 @@ import authRoutes from './routes/auth.js';
 import publicRoutes from './routes/public.js';
 import campaignRoutes from './routes/campaigns.js';
 import donationRoutes from './routes/donations.js';
+import paymentRoutes from './routes/payments.js';
 import volunteerRoutes from './routes/volunteers.js';
 import eventRoutes from './routes/events.js';
 import beneficiaryRoutes from './routes/beneficiaries.js';
@@ -41,8 +42,9 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-        scriptSrc: ["'self'"],
-        connectSrc: ["'self'"],
+        scriptSrc: ["'self'", 'https://checkout.razorpay.com'],
+        frameSrc: ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com'],
+        connectSrc: ["'self'", 'https://api.razorpay.com', 'https://lumberjack.razorpay.com'],
       },
     },
     crossOriginEmbedderPolicy: false,
@@ -75,6 +77,7 @@ app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/public', publicRoutes);
 app.use('/api/campaigns', campaignRoutes);
 app.use('/api/donations', donationRoutes);
+app.use('/api/payments', paymentRoutes);
 app.use('/api/volunteers', volunteerRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/beneficiaries', beneficiaryRoutes);
