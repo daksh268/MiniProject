@@ -58,6 +58,7 @@ const otpVerifyRegisterSchema = z.object({
   email: z.string().max(180).optional().default(''),
   phone: z.string().max(30).optional().default(''),
   password: z.string().max(100).optional().default(''),
+  confirmPassword: z.string().max(100).optional().default(''),
   skills: z.string().max(400).optional().default(''),
   availability: z.string().max(200).optional().default(''),
   interests: z.string().max(300).optional().default(''),
@@ -463,21 +464,28 @@ router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res
     }
   }
 
-  try {
-    verifyOtpOrThrow(db, { identifier: lookupKey, purpose: 'register', code: d.code });
-  } catch (err) {
-    return res.status(err.status || 400).json({ error: err.message });
-  }
-
-  // Use chosen password if provided during OTP signup; otherwise assign random unguessable hash
+  // Validate password & confirmPassword BEFORE consuming OTP so typos never waste the code
   const chosenPassword = String(d.password || '');
+  const confirmPassword = String(d.confirmPassword || '');
   if (chosenPassword) {
     if (chosenPassword.length < 8 || !/[A-Za-z]/.test(chosenPassword) || !/[0-9]/.test(chosenPassword)) {
       return res.status(400).json({
         error: 'Password must be at least 8 characters and include both letters and numbers.',
       });
     }
+    if (confirmPassword && chosenPassword !== confirmPassword) {
+      return res.status(400).json({
+        error: 'Passwords do not match.',
+      });
+    }
   }
+
+  try {
+    verifyOtpOrThrow(db, { identifier: lookupKey, purpose: 'register', code: d.code });
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
+
   const passwordHash = bcrypt.hashSync(chosenPassword || crypto.randomBytes(24).toString('hex'), 10);
 
   db.exec('BEGIN IMMEDIATE');

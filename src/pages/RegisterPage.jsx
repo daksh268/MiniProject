@@ -1,25 +1,36 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, HandHeart, Smartphone, Users } from 'lucide-react';
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  HandHeart,
+  Mail,
+  Users,
+  XCircle,
+} from 'lucide-react';
 import BrandLogo from '../components/BrandLogo.jsx';
 import { roleHomePath, useAuth } from '../lib/auth.jsx';
 
 export default function RegisterPage() {
   const [params] = useSearchParams();
   const initialRole = params.get('role') === 'volunteer' ? 'volunteer' : 'donor';
-  const { register, sendOtp, registerWithOtp } = useAuth();
+  const { sendOtp, registerWithOtp } = useAuth();
   const navigate = useNavigate();
 
   const [role, setRole] = useState(initialRole);
   const [otpSent, setOtpSent] = useState(null);
   const [otpCode, setOtpCode] = useState('');
   const [cooldown, setCooldown] = useState(0);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
 
   const [form, setForm] = useState({
     name: '',
     phone: '',
     email: '',
     password: '',
+    confirmPassword: '',
     skills: '',
     availability: '',
     interests: '',
@@ -37,16 +48,21 @@ export default function RegisterPage() {
     return () => clearTimeout(t);
   }, [cooldown]);
 
-  const handleSendOtp = async () => {
+  const passwordsMatch =
+    Boolean(form.confirmPassword) && form.password === form.confirmPassword;
+  const passwordsMismatch =
+    Boolean(form.confirmPassword) && form.password !== form.confirmPassword;
+
+  const handleSendEmailOtp = async () => {
     setError('');
-    const target = form.phone.trim();
-    if (!target) {
-      setError('Please enter your mobile number first to receive the OTP.');
+    const targetEmail = form.email.trim();
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setError('Please enter a valid email address first to receive the verification OTP.');
       return;
     }
     setSendingOtp(true);
     try {
-      const res = await sendOtp(target, 'register');
+      const res = await sendOtp(targetEmail, 'register');
       setOtpSent(res);
       setOtpCode('');
       setCooldown(res.cooldownSeconds || 30);
@@ -61,37 +77,48 @@ export default function RegisterPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+
+    if (!form.email.trim()) {
+      setError('Email address is required.');
+      return;
+    }
+    if (!otpSent) {
+      setError('Please click "Send OTP" next to your email address to verify it first.');
+      return;
+    }
+    if (otpCode.trim().length !== 6) {
+      setError('Please enter the 6-digit OTP sent to your email address.');
+      return;
+    }
+    if (
+      form.password.length < 8 ||
+      !/[A-Za-z]/.test(form.password) ||
+      !/[0-9]/.test(form.password)
+    ) {
+      setError('Password must be at least 8 characters and contain both letters and numbers.');
+      return;
+    }
+    if (form.password !== form.confirmPassword) {
+      setError('Password and Confirm Password do not match.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      if (otpSent) {
-        if (otpCode.trim().length !== 6) {
-          setError('Please enter the 6-digit OTP sent to your mobile number.');
-          setSubmitting(false);
-          return;
-        }
-        const user = await registerWithOtp({
-          identifier: form.phone.trim(),
-          code: otpCode.trim(),
-          name: form.name.trim(),
-          role,
-          email: form.email.trim(),
-          password: form.password,
-          skills: form.skills,
-          availability: form.availability,
-          interests: form.interests,
-          bio: form.bio,
-        });
-        navigate(roleHomePath(user.role), { replace: true });
-      } else {
-        // Fallback password signup when user enters Email + Password without OTP
-        if (!form.email.trim() || !form.password) {
-          setError('Please click "Send OTP" to verify your mobile number, or provide both Email and Password.');
-          setSubmitting(false);
-          return;
-        }
-        const user = await register({ ...form, role });
-        navigate(roleHomePath(user.role), { replace: true });
-      }
+      const user = await registerWithOtp({
+        identifier: form.email.trim(),
+        code: otpCode.trim(),
+        name: form.name.trim(),
+        role,
+        phone: form.phone.trim(),
+        password: form.password,
+        confirmPassword: form.confirmPassword,
+        skills: form.skills,
+        availability: form.availability,
+        interests: form.interests,
+        bio: form.bio,
+      });
+      navigate(roleHomePath(user.role), { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -116,7 +143,7 @@ export default function RegisterPage() {
             Join VTS NGO
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Verify your mobile number with OTP right here, or sign up with email and password on the same page.
+            Verify your email with a 6-digit OTP and set a strong password to create your account.
           </p>
 
           <div className="mt-5 grid grid-cols-2 gap-3">
@@ -156,36 +183,58 @@ export default function RegisterPage() {
           )}
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-            <div>
-              <label htmlFor="reg-name" className="label-text">Full Name</label>
-              <input id="reg-name" required className="input-field" value={form.name} onChange={set('name')} placeholder="Aarav Mehta" />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="reg-name" className="label-text">Full Name</label>
+                <input
+                  id="reg-name"
+                  required
+                  className="input-field"
+                  value={form.name}
+                  onChange={set('name')}
+                  placeholder="Aarav Mehta"
+                />
+              </div>
+              <div>
+                <label htmlFor="reg-phone" className="label-text">Mobile Number</label>
+                <input
+                  id="reg-phone"
+                  type="tel"
+                  className="input-field"
+                  value={form.phone}
+                  onChange={set('phone')}
+                  placeholder="+91 98XXX XXXXX"
+                />
+              </div>
             </div>
 
-            {/* Mobile Number + Inline Send OTP */}
+            {/* Email Address + Inline Send OTP */}
             <div>
-              <label htmlFor="reg-phone" className="label-text">Mobile Number (OTP Verification)</label>
+              <label htmlFor="reg-email" className="label-text">
+                Email Address (OTP Verification)
+              </label>
               <div className="flex gap-2">
                 <div className="relative flex-1">
-                  <Smartphone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
                   <input
-                    id="reg-phone"
-                    type="tel"
-                    required={Boolean(!form.email.trim())}
+                    id="reg-email"
+                    type="email"
+                    required
                     className="input-field pl-9"
-                    value={form.phone}
+                    value={form.email}
                     onChange={(e) => {
-                      set('phone')(e);
+                      set('email')(e);
                       if (otpSent) {
                         setOtpSent(null);
                         setOtpCode('');
                       }
                     }}
-                    placeholder="+91 98XXX XXXXX"
+                    placeholder="you@example.com"
                   />
                 </div>
                 <button
                   type="button"
-                  onClick={handleSendOtp}
+                  onClick={handleSendEmailOtp}
                   disabled={sendingOtp || (Boolean(otpSent) && cooldown > 0)}
                   className="btn-secondary shrink-0 whitespace-nowrap !px-4 text-xs"
                 >
@@ -200,16 +249,17 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            {/* Inline OTP Input */}
+            {/* Inline Email OTP Input */}
             {otpSent && (
               <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-                  OTP sent to {otpSent.maskedTarget} (Mobile SMS)
+                  Verification OTP sent to {otpSent.maskedTarget} (Email)
                 </p>
-
                 <div>
-                  <label htmlFor="reg-otp" className="label-text">Enter 6-Digit OTP</label>
+                  <label htmlFor="reg-otp" className="label-text">
+                    Enter 6-Digit Email OTP
+                  </label>
                   <input
                     id="reg-otp"
                     type="text"
@@ -217,6 +267,7 @@ export default function RegisterPage() {
                     pattern="\d{6}"
                     maxLength={6}
                     required
+                    autoFocus
                     className="input-field bg-white text-center font-mono text-lg font-bold tracking-[0.4em]"
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -226,36 +277,76 @@ export default function RegisterPage() {
               </div>
             )}
 
-            {/* Email + Password visible on the same page */}
+            {/* Password & Confirm Password */}
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="reg-email" className="label-text">
-                  Email Address {otpSent ? '(Optional)' : '(For receipts / password)'}
-                </label>
-                <input
-                  id="reg-email"
-                  type="email"
-                  required={!otpSent}
-                  className="input-field"
-                  value={form.email}
-                  onChange={set('email')}
-                  placeholder="you@example.com"
-                />
-              </div>
-              <div>
                 <label htmlFor="reg-password" className="label-text">
-                  Password {otpSent ? '(Optional)' : '(Min 8 chars)'}
+                  Password (min 8 chars)
                 </label>
-                <input
-                  id="reg-password"
-                  type="password"
-                  required={!otpSent}
-                  minLength={otpSent && !form.password ? undefined : 8}
-                  className="input-field"
-                  value={form.password}
-                  onChange={set('password')}
-                  placeholder={otpSent ? 'Optional if using OTP' : 'Letters + numbers'}
-                />
+                <div className="relative">
+                  <input
+                    id="reg-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    className="input-field pr-10"
+                    value={form.password}
+                    onChange={set('password')}
+                    placeholder="Letters + numbers"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-ink"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="reg-confirm-password" className="label-text">
+                  Confirm Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="reg-confirm-password"
+                    type={showConfirm ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    className={`input-field pr-10 ${
+                      passwordsMismatch
+                        ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/20'
+                        : passwordsMatch
+                        ? 'border-emerald-400 focus:border-emerald-500 focus:ring-emerald-500/20'
+                        : ''
+                    }`}
+                    value={form.confirmPassword}
+                    onChange={set('confirmPassword')}
+                    placeholder="Re-enter password"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirm((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-ink"
+                    aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+                  >
+                    {showConfirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                {passwordsMismatch && (
+                  <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-rose-700">
+                    <XCircle className="h-3.5 w-3.5" /> Passwords do not match
+                  </p>
+                )}
+                {passwordsMatch && (
+                  <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Passwords match
+                  </p>
+                )}
               </div>
             </div>
 
@@ -287,18 +378,19 @@ export default function RegisterPage() {
 
             <button
               type="submit"
-              disabled={submitting || (Boolean(otpSent) && otpCode.length !== 6)}
+              disabled={
+                submitting ||
+                !otpSent ||
+                otpCode.length !== 6 ||
+                passwordsMismatch
+              }
               className="btn-primary w-full py-3"
             >
               {submitting
-                ? 'Creating Account...'
-                : otpSent
-                ? role === 'volunteer'
-                  ? 'Verify OTP & Submit Application'
-                  : 'Verify OTP & Create Donor Account'
+                ? 'Verifying & Creating Account...'
                 : role === 'volunteer'
-                ? 'Submit Volunteer Application'
-                : 'Create Donor Account'}
+                ? 'Verify Email & Submit Application'
+                : 'Verify Email & Create Donor Account'}
             </button>
           </form>
         </div>
