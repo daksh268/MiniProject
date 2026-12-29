@@ -108,7 +108,7 @@ export default function CampaignDetail() {
                 imageUrls={campaign.image_urls}
                 category={campaign.category}
                 alt={campaign.title}
-                className="h-60 sm:h-72"
+                className="h-72 sm:h-[420px]"
               />
               <div className="p-6 sm:p-8">
                 <div className="flex flex-wrap items-center gap-2">

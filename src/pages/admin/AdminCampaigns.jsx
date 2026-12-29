@@ -307,7 +307,7 @@ export default function AdminCampaigns() {
                   imageUrls={c.image_urls}
                   category={c.category}
                   alt={c.title}
-                  className="h-36"
+                  className="h-48"
                 />
                 <div className="absolute right-3 top-3">
                   <Badge status={c.status} className="shadow-sm" />
@@ -520,7 +520,7 @@ export default function AdminCampaigns() {
             {imageError && <p className="mt-1.5 text-xs font-medium text-rose-700">{imageError}</p>}
 
             {form.image_urls.length > 0 && (
-              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {form.image_urls.map((src, idx) => (
                   <div
                     key={`${src.slice(0, 40)}-${idx}`}
@@ -529,7 +529,7 @@ export default function AdminCampaigns() {
                     <img
                       src={src}
                       alt={`Slide ${idx + 1}`}
-                      className="h-24 w-full object-cover"
+                      className="h-36 w-full object-cover"
                     />
                     <span className="absolute left-1.5 top-1.5 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-bold text-white">
                       {idx === 0 ? 'Slide 1 (Cover)' : `Slide ${idx + 1}`}

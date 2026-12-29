@@ -230,7 +230,7 @@ export default function PublicHome() {
                       imageUrls={c.image_urls}
                       category={c.category}
                       alt={c.title}
-                      className="h-44"
+                      className="h-56"
                     />
                     <div className="absolute right-3 top-3">
                       <Badge status={c.status} className="shadow-sm" />
