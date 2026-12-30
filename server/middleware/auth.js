@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { CONFIG, IS_VERCEL } from '../config.js';
-import { getDb } from '../db.js';
+import { getDb, IS_TURSO } from '../db.js';
 
 export function signToken(user) {
   return jwt.sign(
@@ -19,20 +19,18 @@ export function signToken(user) {
 }
 
 /**
- * On Vercel ephemeral /tmp SQLite, a newly signed-up donor/volunteer can hit a different
- * serverless instance that only has the initial seed rows. Re-create that verified
- * self-registered user record in this instance's /tmp DB so their signed session keeps working.
- * Suspended accounts and admin/staff roles are never rehydrated here.
+ * Only when running on Vercel WITHOUT Turso (ephemeral /tmp SQLite), re-create verified
+ * self-registered donor/volunteer rows on a cold instance so active sessions don't fail.
+ * When Turso is connected (shared persistent DB) or running locally, always trust DB strictly.
  */
-function resolveOrRehydrateUser(db, payload) {
-  let user = db
+async function resolveUser(db, payload) {
+  let user = await db
     .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE id = ?')
     .get(payload.sub);
 
   if (user) {
-    // Also guard against rare ephemeral ID collision where a different email holds the same row ID
-    if (IS_VERCEL && payload.email && user.email.toLowerCase() !== String(payload.email).toLowerCase()) {
-      user = db
+    if (IS_VERCEL && !IS_TURSO && payload.email && user.email.toLowerCase() !== String(payload.email).toLowerCase()) {
+      user = await db
         .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE email = ?')
         .get(String(payload.email).toLowerCase());
     } else {
@@ -40,34 +38,36 @@ function resolveOrRehydrateUser(db, payload) {
     }
   }
 
-  if (!user && IS_VERCEL && payload.email) {
-    user = db
+  if (!user && IS_VERCEL && !IS_TURSO && payload.email) {
+    user = await db
       .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE email = ?')
       .get(String(payload.email).toLowerCase());
   }
 
-  if (!user && IS_VERCEL && payload.email && ['donor', 'volunteer'].includes(payload.role)) {
+  if (!user && IS_VERCEL && !IS_TURSO && payload.email && ['donor', 'volunteer'].includes(payload.role)) {
     const email = String(payload.email).trim().toLowerCase();
     const randomHash = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 8);
-    db.prepare(
-      `INSERT OR IGNORE INTO users (name, email, password_hash, role, phone, status)
-       VALUES (?, ?, ?, ?, ?, 'active')`
-    ).run(
-      String(payload.name || email.split('@')[0]),
-      email,
-      randomHash,
-      payload.role,
-      String(payload.phone || '')
-    );
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO users (name, email, password_hash, role, phone, status)
+         VALUES (?, ?, ?, ?, ?, 'active')`
+      )
+      .run(
+        String(payload.name || email.split('@')[0]),
+        email,
+        randomHash,
+        payload.role,
+        String(payload.phone || '')
+      );
 
-    user = db
+    user = await db
       .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE email = ?')
       .get(email);
 
     if (user && user.role === 'volunteer') {
-      db.prepare(
-        `INSERT OR IGNORE INTO volunteer_profiles (user_id, approval_status) VALUES (?, 'pending')`
-      ).run(user.id);
+      await db
+        .prepare(`INSERT OR IGNORE INTO volunteer_profiles (user_id, approval_status) VALUES (?, 'pending')`)
+        .run(user.id);
     }
   }
 
@@ -75,9 +75,9 @@ function resolveOrRehydrateUser(db, payload) {
 }
 
 /**
- * Verifies JWT bearer token and attaches fresh user record from DB (never trusts stale role claims).
+ * Verifies JWT bearer token and attaches fresh user record from DB.
  */
-export function authenticate(req, res, next) {
+export async function authenticate(req, res, next) {
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Authentication required. Please log in.' });
@@ -90,7 +90,7 @@ export function authenticate(req, res, next) {
   try {
     const payload = jwt.verify(token, CONFIG.jwtSecret);
     const db = getDb();
-    const user = resolveOrRehydrateUser(db, payload);
+    const user = await resolveUser(db, payload);
 
     if (!user || user.status !== 'active') {
       return res.status(401).json({ error: 'Account is inactive or no longer exists.' });
@@ -123,13 +123,13 @@ export function authorize(...allowedRoles) {
 /**
  * Optional auth helper for public routes that personalize results when signed in.
  */
-export function optionalAuth(req, _res, next) {
+export async function optionalAuth(req, _res, next) {
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return next();
   try {
     const payload = jwt.verify(header.slice(7).trim(), CONFIG.jwtSecret);
     const db = getDb();
-    const user = db
+    const user = await db
       .prepare('SELECT id, name, email, role, phone, status FROM users WHERE id = ?')
       .get(payload.sub);
     if (user && user.status === 'active') req.user = user;

@@ -9,7 +9,7 @@ import {
   withTransaction,
 } from '../db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
-import { cleanText, validate, z } from '../middleware/validate.js';
+import { asyncHandler, cleanText, validate, z } from '../middleware/validate.js';
 
 const router = express.Router();
 
@@ -74,14 +74,14 @@ router.post(
   authenticate,
   authorize('donor', 'admin'),
   validate(createOrderSchema),
-  async (req, res) => {
+  asyncHandler(async (req, res) => {
     const d = req.validated;
     const campaignId = d.campaign_id ? Number(d.campaign_id) : null;
     const db = getDb();
 
     let campaignTitle = 'General NGO Fund';
     if (campaignId !== null) {
-      const campaign = db
+      const campaign = await db
         .prepare('SELECT id, title, status FROM campaigns WHERE id = ?')
         .get(campaignId);
       if (!campaign) {
@@ -185,7 +185,7 @@ router.post(
         contact: req.user.phone || '',
       },
     });
-  }
+  })
 );
 
 // Verify payment signature and commit confirmed donation to the immutable ledger
@@ -194,7 +194,7 @@ router.post(
   authenticate,
   authorize('donor', 'admin'),
   validate(verifyPaymentSchema),
-  (req, res) => {
+  asyncHandler(async (req, res) => {
     const d = req.validated;
     const verifiedOrder = verifyOrderToken(d.order_token);
     if (!verifiedOrder) {
@@ -227,9 +227,9 @@ router.post(
     }
 
     try {
-      const created = withTransaction((db) => {
+      const created = await withTransaction(async (tx) => {
         // Replay / duplicate payment protection
-        const existing = db
+        const existing = await tx
           .prepare('SELECT id FROM donations WHERE payment_order_id = ?')
           .get(d.order_id);
         if (existing) {
@@ -240,7 +240,7 @@ router.post(
 
         const campaignId = verifiedOrder.campaign_id ? Number(verifiedOrder.campaign_id) : null;
         if (campaignId !== null) {
-          const campaign = db
+          const campaign = await tx
             .prepare('SELECT id, title, status FROM campaigns WHERE id = ?')
             .get(campaignId);
           if (!campaign || campaign.status !== 'active') {
@@ -251,7 +251,7 @@ router.post(
         }
 
         const transactionId = generateTransactionId();
-        const receiptNumber = generateReceiptNumber();
+        const receiptNumber = await generateReceiptNumber(tx);
         const combinedNote = [
           verifiedOrder.note,
           d.payment_detail ? `Paid via ${cleanText(d.payment_detail)}` : '',
@@ -259,7 +259,7 @@ router.post(
           .filter(Boolean)
           .join(' • ');
 
-        const info = db
+        const info = await tx
           .prepare(
             `INSERT INTO donations (
               transaction_id, receipt_number, donor_id, campaign_id,
@@ -282,12 +282,14 @@ router.post(
           );
 
         if (campaignId !== null) {
-          db.prepare(
-            `UPDATE campaigns SET raised_amount = raised_amount + ?, updated_at = datetime('now') WHERE id = ?`
-          ).run(Number(verifiedOrder.amount), campaignId);
+          await tx
+            .prepare(
+              `UPDATE campaigns SET raised_amount = raised_amount + ?, updated_at = datetime('now') WHERE id = ?`
+            )
+            .run(Number(verifiedOrder.amount), campaignId);
         }
 
-        return db
+        return tx
           .prepare(
             `SELECT d.*, c.title AS campaign_title, c.category AS campaign_category,
                     u.name AS donor_name, u.email AS donor_email, u.phone AS donor_phone
@@ -299,7 +301,7 @@ router.post(
           .get(info.lastInsertRowid);
       });
 
-      logAudit({
+      await logAudit({
         userId: req.user.id,
         userRole: req.user.role,
         action: 'PAYMENT_VERIFIED',
@@ -318,7 +320,7 @@ router.post(
     } catch (err) {
       res.status(err.status || 500).json({ error: err.message || 'Unable to verify payment.' });
     }
-  }
+  })
 );
 
 export default router;

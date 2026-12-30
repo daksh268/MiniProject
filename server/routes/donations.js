@@ -8,7 +8,7 @@ import {
   withTransaction,
 } from '../db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
-import { cleanText, csvEscape, validate, z } from '../middleware/validate.js';
+import { asyncHandler, cleanText, csvEscape, validate, z } from '../middleware/validate.js';
 
 const router = express.Router();
 
@@ -23,14 +23,14 @@ const createDonationSchema = z.object({
 
 // Create donation (Donor or Admin — FR-3.1 & FR-3.2)
 // Confirmed entries are immediately locked by SQLite BEFORE UPDATE / BEFORE DELETE triggers.
-router.post('/', authenticate, authorize('donor', 'admin'), validate(createDonationSchema), (req, res) => {
+router.post('/', authenticate, authorize('donor', 'admin'), validate(createDonationSchema), asyncHandler(async (req, res) => {
   const d = req.validated;
   const campaignId = d.campaign_id ? Number(d.campaign_id) : null;
 
   try {
-    const created = withTransaction((db) => {
+    const created = await withTransaction(async (tx) => {
       if (campaignId !== null) {
-        const campaign = db
+        const campaign = await tx
           .prepare('SELECT id, title, status FROM campaigns WHERE id = ?')
           .get(campaignId);
         if (!campaign) {
@@ -46,9 +46,9 @@ router.post('/', authenticate, authorize('donor', 'admin'), validate(createDonat
       }
 
       const transactionId = generateTransactionId();
-      const receiptNumber = generateReceiptNumber();
+      const receiptNumber = await generateReceiptNumber(tx);
 
-      const info = db
+      const info = await tx
         .prepare(
           `INSERT INTO donations (
             transaction_id, receipt_number, donor_id, campaign_id,
@@ -68,12 +68,14 @@ router.post('/', authenticate, authorize('donor', 'admin'), validate(createDonat
         );
 
       if (campaignId !== null) {
-        db.prepare(
-          `UPDATE campaigns SET raised_amount = raised_amount + ?, updated_at = datetime('now') WHERE id = ?`
-        ).run(d.amount, campaignId);
+        await tx
+          .prepare(
+            `UPDATE campaigns SET raised_amount = raised_amount + ?, updated_at = datetime('now') WHERE id = ?`
+          )
+          .run(d.amount, campaignId);
       }
 
-      return db
+      return tx
         .prepare(
           `SELECT d.*, c.title AS campaign_title, c.category AS campaign_category,
                   u.name AS donor_name, u.email AS donor_email, u.phone AS donor_phone
@@ -85,7 +87,7 @@ router.post('/', authenticate, authorize('donor', 'admin'), validate(createDonat
         .get(info.lastInsertRowid);
     });
 
-    logAudit({
+    await logAudit({
       userId: req.user.id,
       userRole: req.user.role,
       action: 'DONATION_CONFIRMED',
@@ -104,12 +106,12 @@ router.post('/', authenticate, authorize('donor', 'admin'), validate(createDonat
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message || 'Unable to process donation.' });
   }
-});
+}));
 
 // Donor's own complete historical donation log + supported campaigns impact updates (FR-3.3)
-router.get('/my', authenticate, authorize('donor', 'admin'), (req, res) => {
+router.get('/my', authenticate, authorize('donor', 'admin'), asyncHandler(async (req, res) => {
   const db = getDb();
-  const donations = db
+  const donations = await db
     .prepare(
       `SELECT d.*, c.title AS campaign_title, c.category AS campaign_category, c.status AS campaign_status,
               c.target_amount, c.raised_amount
@@ -120,7 +122,7 @@ router.get('/my', authenticate, authorize('donor', 'admin'), (req, res) => {
     )
     .all(req.user.id);
 
-  const summary = db
+  const summary = await db
     .prepare(
       `SELECT COALESCE(SUM(amount), 0) AS total_contributed,
               COUNT(*) AS total_donations,
@@ -131,7 +133,7 @@ router.get('/my', authenticate, authorize('donor', 'admin'), (req, res) => {
     )
     .get(req.user.id);
 
-  const impactUpdates = db
+  const impactUpdates = await db
     .prepare(
       `SELECT cu.id, cu.campaign_id, cu.title, cu.summary, cu.amount_deployed, cu.created_at,
               c.title AS campaign_title, c.category
@@ -144,10 +146,10 @@ router.get('/my', authenticate, authorize('donor', 'admin'), (req, res) => {
     .all(req.user.id);
 
   res.json({ donations, summary, impactUpdates });
-});
+}));
 
 // Admin-only full immutable donation ledger (strict isolation from volunteers & staff — NFR 4.1!)
-router.get('/', authenticate, authorize('admin'), (req, res) => {
+router.get('/', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
   const db = getDb();
   const { campaign_id, search } = req.query;
   const conditions = [];
@@ -166,7 +168,7 @@ router.get('/', authenticate, authorize('admin'), (req, res) => {
   }
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  const donations = db
+  const donations = await db
     .prepare(
       `SELECT d.*, u.name AS donor_name, u.email AS donor_email, u.phone AS donor_phone,
               c.title AS campaign_title, c.category AS campaign_category
@@ -179,12 +181,12 @@ router.get('/', authenticate, authorize('admin'), (req, res) => {
     .all(...params);
 
   res.json({ donations });
-});
+}));
 
 // Admin export of immutable donation ledger as CSV
-router.get('/export/csv', authenticate, authorize('admin'), (_req, res) => {
+router.get('/export/csv', authenticate, authorize('admin'), asyncHandler(async (_req, res) => {
   const db = getDb();
-  const rows = db
+  const rows = await db
     .prepare(
       `SELECT d.receipt_number, d.transaction_id, d.created_at, u.name AS donor_name, u.email AS donor_email,
               COALESCE(c.title, 'General NGO Fund') AS fund_allocation, d.amount, d.donation_type,
@@ -233,13 +235,13 @@ router.get('/export/csv', authenticate, authorize('admin'), (_req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="vts-ngo-donation-ledger.csv"');
   res.send([header, ...lines].join('\n'));
-});
+}));
 
 // Automated receipt payload (only owning donor or admin can access — NFR 4.1!)
-router.get('/:id/receipt', authenticate, authorize('donor', 'admin'), (req, res) => {
+router.get('/:id/receipt', authenticate, authorize('donor', 'admin'), asyncHandler(async (req, res) => {
   const db = getDb();
   const id = Number(req.params.id);
-  const donation = db
+  const donation = await db
     .prepare(
       `SELECT d.*, u.name AS donor_name, u.email AS donor_email, u.phone AS donor_phone,
               c.title AS campaign_title, c.category AS campaign_category
@@ -259,7 +261,7 @@ router.get('/:id/receipt', authenticate, authorize('donor', 'admin'), (req, res)
     org: CONFIG.org,
     donation,
   });
-});
+}));
 
 // Explicitly block modification/deletion of confirmed donations at API level too (Constraint 2.4)
 router.put('/:id', authenticate, (_req, res) => {

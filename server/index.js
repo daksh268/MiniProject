@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 
-import { fileURLToPath } from 'node:url';
 import { CONFIG, DIST_DIR, IS_VERCEL } from './config.js';
-import { initDb, startAutomatedBackups } from './db.js';
+import { initDb, IS_TURSO, startAutomatedBackups } from './db.js';
 import { seedIfEmpty } from './seed.js';
 
 import authRoutes from './routes/auth.js';
@@ -23,11 +23,21 @@ import beneficiaryRoutes from './routes/beneficiaries.js';
 import expenseRoutes from './routes/expenses.js';
 import adminRoutes from './routes/admin.js';
 
-// Initialize SQLite database, triggers, indexes, demo seed data, and automated backups
-initDb();
-seedIfEmpty();
-if (!IS_VERCEL) {
-  startAutomatedBackups();
+let dbReadyPromise = null;
+function ensureDbReady() {
+  if (!dbReadyPromise) {
+    dbReadyPromise = (async () => {
+      await initDb();
+      await seedIfEmpty();
+      if (!IS_VERCEL && !IS_TURSO) {
+        startAutomatedBackups();
+      }
+    })().catch((err) => {
+      dbReadyPromise = null;
+      throw err;
+    });
+  }
+  return dbReadyPromise;
 }
 
 const app = express();
@@ -69,8 +79,26 @@ const authLimiter = rateLimit({
   message: { error: 'Too many authentication attempts. Please try again shortly.' },
 });
 
+// Ensure Turso / local SQLite schema & seed complete before any API handler runs (critical for Vercel cold starts!)
+app.use('/api', async (_req, res, next) => {
+  try {
+    await ensureDbReady();
+    next();
+  } catch (err) {
+    console.error('Database initialization failed:', err);
+    res.status(503).json({
+      error: 'Database connection failed. Please verify TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.',
+    });
+  }
+});
+
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'VTS NGO Management API', timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok',
+    service: 'VTS NGO Management API',
+    database: IS_TURSO ? 'turso-cloud-sqlite' : 'local-sqlite',
+    timestamp: new Date().toISOString(),
+  });
 });
 
 app.use('/api/auth', authLimiter, authRoutes);
@@ -84,12 +112,10 @@ app.use('/api/beneficiaries', beneficiaryRoutes);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/admin', adminRoutes);
 
-// 404 handler for unknown API routes
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
 });
 
-// Serve production Vite build when present (local production mode; Vercel serves dist/ via CDN)
 if (!IS_VERCEL && fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
   app.get('*', (_req, res) => {
@@ -97,7 +123,6 @@ if (!IS_VERCEL && fs.existsSync(DIST_DIR)) {
   });
 }
 
-// Centralized safe error handler (never leaks stack traces to clients)
 app.use((err, _req, res, _next) => {
   console.error('Unhandled error:', err);
   if (err.type === 'entity.parse.failed') {
@@ -112,7 +137,8 @@ const isDirectRun =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (!IS_VERCEL && isDirectRun) {
-  // Optional native HTTPS/TLS server when certs are provided (NFR 4.1)
+  await ensureDbReady();
+
   const useHttps =
     CONFIG.sslKeyPath &&
     CONFIG.sslCertPath &&

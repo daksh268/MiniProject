@@ -17,6 +17,7 @@
     "backup": "node -e \"import('./server/db.js').then(m => { m.initDb(); console.log(m.createBackup('manual', null)); })\""
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "express": "^4.21.2",

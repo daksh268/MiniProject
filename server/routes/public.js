@@ -1,6 +1,7 @@
 import express from 'express';
 import { CONFIG } from '../config.js';
 import { getDb } from '../db.js';
+import { asyncHandler } from '../middleware/validate.js';
 
 const router = express.Router();
 
@@ -23,9 +24,9 @@ function hydrateCampaignImages(row) {
 }
 
 // Public organization metadata & real-time transparency KPIs (no PII exposed!)
-router.get('/overview', (_req, res) => {
+router.get('/overview', asyncHandler(async (_req, res) => {
   const db = getDb();
-  const totals = db
+  const totals = await db
     .prepare(
       `SELECT
         (SELECT COALESCE(SUM(amount), 0) FROM donations) AS total_donations,
@@ -39,7 +40,7 @@ router.get('/overview', (_req, res) => {
     )
     .get();
 
-  const recentUpdates = db
+  const recentUpdates = await db
     .prepare(
       `SELECT cu.id, cu.campaign_id, cu.title, cu.summary, cu.amount_deployed, cu.created_at,
               c.title AS campaign_title, c.category
@@ -50,7 +51,7 @@ router.get('/overview', (_req, res) => {
     )
     .all();
 
-  const upcomingEvents = db
+  const upcomingEvents = await db
     .prepare(
       `SELECT e.id, e.title, e.description, e.event_date, e.event_time, e.location, e.capacity, e.status,
               c.title AS campaign_title,
@@ -69,10 +70,10 @@ router.get('/overview', (_req, res) => {
     recentUpdates,
     upcomingEvents,
   });
-});
+}));
 
 // Public campaign listing with real-time progress stats (FR-2.2)
-router.get('/campaigns', (req, res) => {
+router.get('/campaigns', asyncHandler(async (req, res) => {
   const db = getDb();
   const { category, status, search } = req.query;
 
@@ -94,32 +95,33 @@ router.get('/campaigns', (req, res) => {
   }
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  const campaigns = db
-    .prepare(
-      `SELECT c.id, c.title, c.category, c.description, c.target_amount, c.raised_amount,
-              c.deadline, c.status, c.location, c.image_key, c.image_url, c.image_urls, c.unit_cost, c.unit_label, c.created_at,
-              (SELECT COUNT(*) FROM donations d WHERE d.campaign_id = c.id) AS donor_count,
-              (SELECT COALESCE(SUM(ex.amount), 0) FROM expenses ex WHERE ex.campaign_id = c.id) AS utilized_amount,
-              (SELECT COUNT(*) FROM aid_distributions ad WHERE ad.campaign_id = c.id) AS aid_count
-       FROM campaigns c
-       ${where}
-       ORDER BY CASE c.status WHEN 'active' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, c.created_at DESC`
-    )
-    .all(...params)
-    .map(hydrateCampaignImages);
+  const campaigns = (
+    await db
+      .prepare(
+        `SELECT c.id, c.title, c.category, c.description, c.target_amount, c.raised_amount,
+                c.deadline, c.status, c.location, c.image_key, c.image_url, c.image_urls, c.unit_cost, c.unit_label, c.created_at,
+                (SELECT COUNT(*) FROM donations d WHERE d.campaign_id = c.id) AS donor_count,
+                (SELECT COALESCE(SUM(ex.amount), 0) FROM expenses ex WHERE ex.campaign_id = c.id) AS utilized_amount,
+                (SELECT COUNT(*) FROM aid_distributions ad WHERE ad.campaign_id = c.id) AS aid_count
+         FROM campaigns c
+         ${where}
+         ORDER BY CASE c.status WHEN 'active' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, c.created_at DESC`
+      )
+      .all(...params)
+  ).map(hydrateCampaignImages);
 
   res.json({ campaigns });
-});
+}));
 
 // Public campaign detail with utilization updates & aggregated (anonymized) stats — no donor/beneficiary PII!
-router.get('/campaigns/:id', (req, res) => {
+router.get('/campaigns/:id', asyncHandler(async (req, res) => {
   const db = getDb();
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: 'Invalid campaign ID.' });
   }
 
-  const campaign = db
+  const campaign = await db
     .prepare(
       `SELECT c.id, c.title, c.category, c.description, c.target_amount, c.raised_amount,
               c.deadline, c.status, c.location, c.image_key, c.image_url, c.image_urls, c.unit_cost, c.unit_label, c.created_at, c.updated_at,
@@ -138,7 +140,7 @@ router.get('/campaigns/:id', (req, res) => {
 
   const hydratedCampaign = hydrateCampaignImages(campaign);
 
-  const updates = db
+  const updates = await db
     .prepare(
       `SELECT id, title, summary, amount_deployed, created_at
        FROM campaign_updates
@@ -148,7 +150,7 @@ router.get('/campaigns/:id', (req, res) => {
     .all(id);
 
   // Recent supporters (respects anonymity, no emails/phones/payment method details exposed!)
-  const recentSupporters = db
+  const recentSupporters = await db
     .prepare(
       `SELECT CASE WHEN d.is_anonymous = 1 THEN 'Anonymous Supporter' ELSE u.name END AS supporter_name,
               d.amount, d.donation_type, d.note, d.created_at
@@ -160,7 +162,7 @@ router.get('/campaigns/:id', (req, res) => {
     )
     .all(id);
 
-  const expenseBreakdown = db
+  const expenseBreakdown = await db
     .prepare(
       `SELECT category, COALESCE(SUM(amount), 0) AS total
        FROM expenses
@@ -170,7 +172,7 @@ router.get('/campaigns/:id', (req, res) => {
     )
     .all(id);
 
-  const events = db
+  const events = await db
     .prepare(
       `SELECT id, title, event_date, event_time, location, status, capacity,
               (SELECT COUNT(*) FROM event_registrations er WHERE er.event_id = events.id) AS registered_count
@@ -181,12 +183,12 @@ router.get('/campaigns/:id', (req, res) => {
     .all(id);
 
   res.json({ campaign: hydratedCampaign, updates, recentSupporters, expenseBreakdown, events });
-});
+}));
 
 // Public upcoming events list
-router.get('/events', (_req, res) => {
+router.get('/events', asyncHandler(async (_req, res) => {
   const db = getDb();
-  const events = db
+  const events = await db
     .prepare(
       `SELECT e.id, e.title, e.description, e.event_date, e.event_time, e.location, e.capacity, e.status,
               e.campaign_id, c.title AS campaign_title,
@@ -198,6 +200,6 @@ router.get('/events', (_req, res) => {
     )
     .all();
   res.json({ events });
-});
+}));
 
 export default router;

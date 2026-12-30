@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import bcrypt from 'bcryptjs';
-import { getDb, logAudit } from '../db.js';
+import { getDb, logAudit, withTransaction } from '../db.js';
 import { deliverOtp, maskTarget, normalizePhoneKey, parseIdentifier } from '../lib/otpDelivery.js';
 import { authenticate, signToken } from '../middleware/auth.js';
-import { cleanText, validate, z } from '../middleware/validate.js';
+import { asyncHandler, cleanText, validate, z } from '../middleware/validate.js';
 
 const router = express.Router();
 
@@ -72,23 +72,23 @@ const otpVerifyRegisterSchema = z.object({
   bio: z.string().max(600).optional().default(''),
 });
 
-function findUserByIdentifier(db, parsed) {
+async function findUserByIdentifier(db, parsed) {
   if (parsed.channel === 'email') {
     return db.prepare('SELECT * FROM users WHERE email = ?').get(parsed.normalized);
   }
-  const rows = db.prepare(`SELECT * FROM users WHERE phone != ''`).all();
+  const rows = await db.prepare(`SELECT * FROM users WHERE phone != ''`).all();
   return rows.find((u) => normalizePhoneKey(u.phone) === parsed.matchKey) || null;
 }
 
-function findUserByPhone(db, rawPhone) {
+async function findUserByPhone(db, rawPhone) {
   const key = normalizePhoneKey(rawPhone);
   if (!key || key.length < 10) return null;
-  const rows = db.prepare(`SELECT * FROM users WHERE phone != ''`).all();
+  const rows = await db.prepare(`SELECT * FROM users WHERE phone != ''`).all();
   return rows.find((u) => normalizePhoneKey(u.phone) === key) || null;
 }
 
-function verifyOtpOrThrow(db, { identifier, purpose, code }) {
-  const row = db
+async function verifyOtpOrThrow(db, { identifier, purpose, code }) {
+  const row = await db
     .prepare(
       `SELECT * FROM otp_codes
        WHERE identifier = ? AND purpose = ? AND consumed_at IS NULL
@@ -103,7 +103,7 @@ function verifyOtpOrThrow(db, { identifier, purpose, code }) {
     throw err;
   }
 
-  const expiresAt = new Date(row.expires_at.replace(' ', 'T') + 'Z').getTime();
+  const expiresAt = new Date(String(row.expires_at).replace(' ', 'T') + 'Z').getTime();
   if (Date.now() > expiresAt) {
     const err = new Error('This OTP has expired. Please request a new code.');
     err.status = 400;
@@ -118,7 +118,7 @@ function verifyOtpOrThrow(db, { identifier, purpose, code }) {
 
   const match = bcrypt.compareSync(code, row.code_hash);
   if (!match) {
-    db.prepare('UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?').run(row.id);
+    await db.prepare('UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?').run(row.id);
     const remaining = Math.max(0, 4 - row.attempts);
     const err = new Error(
       remaining > 0
@@ -129,26 +129,24 @@ function verifyOtpOrThrow(db, { identifier, purpose, code }) {
     throw err;
   }
 
-  db.prepare(`UPDATE otp_codes SET consumed_at = datetime('now') WHERE id = ?`).run(row.id);
+  await db.prepare(`UPDATE otp_codes SET consumed_at = datetime('now') WHERE id = ?`).run(row.id);
 }
 
 // Public registration (only donor & volunteer allowed; admin/staff accounts are strictly admin-provisioned)
-router.post('/register', validate(registerSchema), (req, res) => {
+router.post('/register', validate(registerSchema), asyncHandler(async (req, res) => {
   const db = getDb();
   const data = req.validated;
   const email = data.email.trim().toLowerCase();
 
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+  const existing = await db.prepare('SELECT id FROM users WHERE email = ?').get(email);
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists.' });
   }
 
   const passwordHash = bcrypt.hashSync(data.password, 10);
 
-  db.exec('BEGIN IMMEDIATE');
-  let userId;
-  try {
-    const result = db
+  const userId = await withTransaction(async (tx) => {
+    const result = await tx
       .prepare(
         `INSERT INTO users (name, email, password_hash, role, phone)
          VALUES (?, ?, ?, ?, ?)`
@@ -160,36 +158,35 @@ router.post('/register', validate(registerSchema), (req, res) => {
         data.role,
         cleanText(data.phone)
       );
-    userId = Number(result.lastInsertRowid);
+    const newUserId = Number(result.lastInsertRowid);
 
     if (data.role === 'volunteer') {
-      db.prepare(
-        `INSERT INTO volunteer_profiles (user_id, skills, availability, interests, bio, approval_status)
-         VALUES (?, ?, ?, ?, ?, 'pending')`
-      ).run(
-        userId,
-        cleanText(data.skills),
-        cleanText(data.availability),
-        cleanText(data.interests),
-        cleanText(data.bio)
-      );
+      await tx
+        .prepare(
+          `INSERT INTO volunteer_profiles (user_id, skills, availability, interests, bio, approval_status)
+           VALUES (?, ?, ?, ?, ?, 'pending')`
+        )
+        .run(
+          newUserId,
+          cleanText(data.skills),
+          cleanText(data.availability),
+          cleanText(data.interests),
+          cleanText(data.bio)
+        );
     }
 
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+    return newUserId;
+  });
 
-  const user = db
+  const user = await db
     .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE id = ?')
     .get(userId);
   const volunteerProfile =
     user.role === 'volunteer'
-      ? db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
+      ? await db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
       : null;
 
-  logAudit({
+  await logAudit({
     userId: user.id,
     userRole: user.role,
     action: 'USER_REGISTERED',
@@ -200,14 +197,14 @@ router.post('/register', validate(registerSchema), (req, res) => {
 
   const token = signToken(user);
   res.status(201).json({ token, user: { ...user, volunteerProfile } });
-});
+}));
 
-router.post('/login', validate(loginSchema), (req, res) => {
+router.post('/login', validate(loginSchema), asyncHandler(async (req, res) => {
   const db = getDb();
   const email = req.validated.email.trim().toLowerCase();
   const { password } = req.validated;
 
-  const userRow = db
+  const userRow = await db
     .prepare('SELECT * FROM users WHERE email = ?')
     .get(email);
 
@@ -231,10 +228,10 @@ router.post('/login', validate(loginSchema), (req, res) => {
 
   const volunteerProfile =
     user.role === 'volunteer'
-      ? db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
+      ? await db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
       : null;
 
-  logAudit({
+  await logAudit({
     userId: user.id,
     userRole: user.role,
     action: 'USER_LOGIN',
@@ -245,15 +242,15 @@ router.post('/login', validate(loginSchema), (req, res) => {
 
   const token = signToken(user);
   res.json({ token, user: { ...user, volunteerProfile } });
-});
+}));
 
 // Unified Login: Mobile Number + Email + Email OTP + Password (2FA)
-router.post('/login-verified', validate(loginVerifiedSchema), (req, res) => {
+router.post('/login-verified', validate(loginVerifiedSchema), asyncHandler(async (req, res) => {
   const db = getDb();
   const { phone, code, password } = req.validated;
   const email = req.validated.email.trim().toLowerCase();
 
-  const userRow = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  const userRow = await db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (!userRow || !bcrypt.compareSync(password, userRow.password_hash)) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
@@ -276,7 +273,7 @@ router.post('/login-verified', validate(loginVerifiedSchema), (req, res) => {
   }
 
   try {
-    verifyOtpOrThrow(db, { identifier: email, purpose: 'login', code });
+    await verifyOtpOrThrow(db, { identifier: email, purpose: 'login', code });
   } catch (err) {
     return res.status(err.status || 400).json({ error: err.message });
   }
@@ -292,10 +289,10 @@ router.post('/login-verified', validate(loginVerifiedSchema), (req, res) => {
   };
   const volunteerProfile =
     user.role === 'volunteer'
-      ? db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
+      ? await db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
       : null;
 
-  logAudit({
+  await logAudit({
     userId: user.id,
     userRole: user.role,
     action: 'USER_LOGIN_2FA',
@@ -306,27 +303,27 @@ router.post('/login-verified', validate(loginVerifiedSchema), (req, res) => {
 
   const token = signToken(user);
   res.json({ token, user: { ...user, volunteerProfile } });
-});
+}));
 
-router.get('/me', authenticate, (req, res) => {
+router.get('/me', authenticate, asyncHandler(async (req, res) => {
   const db = getDb();
   const volunteerProfile =
     req.user.role === 'volunteer'
-      ? db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(req.user.id)
+      ? await db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(req.user.id)
       : null;
   res.json({ user: { ...req.user, volunteerProfile } });
-});
+}));
 
-router.post('/change-password', authenticate, validate(changePasswordSchema), (req, res) => {
+router.post('/change-password', authenticate, validate(changePasswordSchema), asyncHandler(async (req, res) => {
   const db = getDb();
-  const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  const row = await db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
   if (!bcrypt.compareSync(req.validated.currentPassword, row.password_hash)) {
     return res.status(400).json({ error: 'Current password is incorrect.' });
   }
   const nextHash = bcrypt.hashSync(req.validated.newPassword, 10);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, req.user.id);
+  await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, req.user.id);
 
-  logAudit({
+  await logAudit({
     userId: req.user.id,
     userRole: req.user.role,
     action: 'PASSWORD_CHANGED',
@@ -336,10 +333,10 @@ router.post('/change-password', authenticate, validate(changePasswordSchema), (r
   });
 
   res.json({ message: 'Password updated successfully.' });
-});
+}));
 
 // Send 6-digit OTP to email or mobile number for Login or Sign Up
-router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
+router.post('/otp/send', validate(otpSendSchema), asyncHandler(async (req, res) => {
   const db = getDb();
   const { identifier, purpose } = req.validated;
   const parsed = parseIdentifier(identifier);
@@ -350,7 +347,7 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
   }
 
   const lookupKey = parsed.channel === 'email' ? parsed.normalized : parsed.matchKey;
-  const existingUser = findUserByIdentifier(db, parsed);
+  const existingUser = await findUserByIdentifier(db, parsed);
 
   if (purpose === 'login') {
     if (!existingUser) {
@@ -370,7 +367,7 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
   }
 
   // Enforce 30-second resend cooldown per identifier
-  const recent = db
+  const recent = await db
     .prepare(
       `SELECT created_at FROM otp_codes
        WHERE identifier = ? AND purpose = ?
@@ -380,7 +377,7 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
 
   if (recent) {
     const elapsedSec = Math.floor(
-      (Date.now() - new Date(recent.created_at.replace(' ', 'T') + 'Z').getTime()) / 1000
+      (Date.now() - new Date(String(recent.created_at).replace(' ', 'T') + 'Z').getTime()) / 1000
     );
     if (elapsedSec >= 0 && elapsedSec < 30) {
       return res.status(429).json({
@@ -391,7 +388,7 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
   }
 
   // Invalidate prior unconsumed OTPs for this identifier & purpose
-  db.prepare(
+  await db.prepare(
     `UPDATE otp_codes SET consumed_at = datetime('now')
      WHERE identifier = ? AND purpose = ? AND consumed_at IS NULL`
   ).run(lookupKey, purpose);
@@ -400,7 +397,7 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
   const codeHash = bcrypt.hashSync(code, 8);
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19);
 
-  const otpInfo = db.prepare(
+  const otpInfo = await db.prepare(
     `INSERT INTO otp_codes (identifier, channel, purpose, code_hash, expires_at)
      VALUES (?, ?, ?, ?, ?)`
   ).run(lookupKey, parsed.channel, purpose, codeHash, expiresAt);
@@ -413,7 +410,7 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
       purpose,
     });
 
-    logAudit({
+    await logAudit({
       userId: existingUser?.id || null,
       userRole: existingUser?.role || null,
       action: 'OTP_SENT',
@@ -434,16 +431,16 @@ router.post('/otp/send', validate(otpSendSchema), async (req, res) => {
     });
   } catch (err) {
     // Delete unsent OTP record so user isn't blocked by cooldown after a delivery/config failure
-    db.prepare('DELETE FROM otp_codes WHERE id = ?').run(otpInfo.lastInsertRowid);
+    await db.prepare('DELETE FROM otp_codes WHERE id = ?').run(otpInfo.lastInsertRowid);
     console.error('OTP delivery failed:', err.message);
     res.status(err.status || 502).json({
       error: err.message || 'Could not deliver OTP right now. Please try again.',
     });
   }
-});
+}));
 
 // Verify OTP and sign in
-router.post('/otp/verify-login', validate(otpVerifyLoginSchema), (req, res) => {
+router.post('/otp/verify-login', validate(otpVerifyLoginSchema), asyncHandler(async (req, res) => {
   const db = getDb();
   const parsed = parseIdentifier(req.validated.identifier);
   if (!parsed) {
@@ -451,7 +448,7 @@ router.post('/otp/verify-login', validate(otpVerifyLoginSchema), (req, res) => {
   }
 
   const lookupKey = parsed.channel === 'email' ? parsed.normalized : parsed.matchKey;
-  const userRow = findUserByIdentifier(db, parsed);
+  const userRow = await findUserByIdentifier(db, parsed);
   if (!userRow) {
     return res.status(404).json({ error: 'Account not found.' });
   }
@@ -460,7 +457,7 @@ router.post('/otp/verify-login', validate(otpVerifyLoginSchema), (req, res) => {
   }
 
   try {
-    verifyOtpOrThrow(db, { identifier: lookupKey, purpose: 'login', code: req.validated.code });
+    await verifyOtpOrThrow(db, { identifier: lookupKey, purpose: 'login', code: req.validated.code });
   } catch (err) {
     return res.status(err.status || 400).json({ error: err.message });
   }
@@ -476,10 +473,10 @@ router.post('/otp/verify-login', validate(otpVerifyLoginSchema), (req, res) => {
   };
   const volunteerProfile =
     user.role === 'volunteer'
-      ? db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
+      ? await db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
       : null;
 
-  logAudit({
+  await logAudit({
     userId: user.id,
     userRole: user.role,
     action: 'USER_LOGIN_OTP',
@@ -490,10 +487,10 @@ router.post('/otp/verify-login', validate(otpVerifyLoginSchema), (req, res) => {
 
   const token = signToken(user);
   res.json({ token, user: { ...user, volunteerProfile } });
-});
+}));
 
 // Verify OTP and create new Donor or Volunteer account
-router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res) => {
+router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), asyncHandler(async (req, res) => {
   const db = getDb();
   const d = req.validated;
   const parsed = parseIdentifier(d.identifier);
@@ -502,7 +499,7 @@ router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res
   }
 
   const lookupKey = parsed.channel === 'email' ? parsed.normalized : parsed.matchKey;
-  const existing = findUserByIdentifier(db, parsed);
+  const existing = await findUserByIdentifier(db, parsed);
   if (existing) {
     return res.status(409).json({ error: 'An account already exists for this email/mobile.' });
   }
@@ -513,7 +510,7 @@ router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res
   if (parsed.channel === 'email') {
     emailValue = parsed.normalized;
     phoneValue = cleanText(d.phone);
-    if (phoneValue && findUserByPhone(db, phoneValue)) {
+    if (phoneValue && (await findUserByPhone(db, phoneValue))) {
       return res.status(409).json({ error: 'That mobile number is already linked to another account.' });
     }
   } else {
@@ -523,7 +520,7 @@ router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(optEmail)) {
         return res.status(400).json({ error: 'Please enter a valid optional email address.' });
       }
-      if (db.prepare('SELECT id FROM users WHERE email = ?').get(optEmail)) {
+      if (await db.prepare('SELECT id FROM users WHERE email = ?').get(optEmail)) {
         return res.status(409).json({ error: 'An account with this email already exists.' });
       }
       emailValue = optEmail;
@@ -550,51 +547,48 @@ router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res
   }
 
   try {
-    verifyOtpOrThrow(db, { identifier: lookupKey, purpose: 'register', code: d.code });
+    await verifyOtpOrThrow(db, { identifier: lookupKey, purpose: 'register', code: d.code });
   } catch (err) {
     return res.status(err.status || 400).json({ error: err.message });
   }
 
   const passwordHash = bcrypt.hashSync(chosenPassword || crypto.randomBytes(24).toString('hex'), 10);
 
-  db.exec('BEGIN IMMEDIATE');
-  let userId;
-  try {
-    const result = db
+  const userId = await withTransaction(async (tx) => {
+    const result = await tx
       .prepare(
         `INSERT INTO users (name, email, password_hash, role, phone)
          VALUES (?, ?, ?, ?, ?)`
       )
       .run(cleanText(d.name), emailValue, passwordHash, d.role, phoneValue);
-    userId = Number(result.lastInsertRowid);
+    const newUserId = Number(result.lastInsertRowid);
 
     if (d.role === 'volunteer') {
-      db.prepare(
-        `INSERT INTO volunteer_profiles (user_id, skills, availability, interests, bio, approval_status)
-         VALUES (?, ?, ?, ?, ?, 'pending')`
-      ).run(
-        userId,
-        cleanText(d.skills),
-        cleanText(d.availability),
-        cleanText(d.interests),
-        cleanText(d.bio)
-      );
+      await tx
+        .prepare(
+          `INSERT INTO volunteer_profiles (user_id, skills, availability, interests, bio, approval_status)
+           VALUES (?, ?, ?, ?, ?, 'pending')`
+        )
+        .run(
+          newUserId,
+          cleanText(d.skills),
+          cleanText(d.availability),
+          cleanText(d.interests),
+          cleanText(d.bio)
+        );
     }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+    return newUserId;
+  });
 
-  const user = db
+  const user = await db
     .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE id = ?')
     .get(userId);
   const volunteerProfile =
     user.role === 'volunteer'
-      ? db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
+      ? await db.prepare('SELECT * FROM volunteer_profiles WHERE user_id = ?').get(user.id)
       : null;
 
-  logAudit({
+  await logAudit({
     userId: user.id,
     userRole: user.role,
     action: 'USER_REGISTERED_OTP',
@@ -605,6 +599,6 @@ router.post('/otp/verify-register', validate(otpVerifyRegisterSchema), (req, res
 
   const token = signToken(user);
   res.status(201).json({ token, user: { ...user, volunteerProfile } });
-});
+}));
 
 export default router;

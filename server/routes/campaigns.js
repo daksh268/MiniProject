@@ -1,7 +1,7 @@
 import express from 'express';
 import { getDb, logAudit } from '../db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
-import { cleanText, validate, z } from '../middleware/validate.js';
+import { asyncHandler, cleanText, validate, z } from '../middleware/validate.js';
 
 const router = express.Router();
 
@@ -121,14 +121,14 @@ function defaultImageKey(category) {
 }
 
 // Create campaign (Admin only — FR-2.1)
-router.post('/', authenticate, authorize('admin'), validate(campaignSchema), (req, res) => {
+router.post('/', authenticate, authorize('admin'), validate(campaignSchema), asyncHandler(async (req, res) => {
   const db = getDb();
   const d = req.validated;
   const imgKey = d.image_key || defaultImageKey(d.category);
   const imageList = resolveImageList(d);
   const coverUrl = imageList[0] || '';
 
-  const info = db
+  const info = await db
     .prepare(
       `INSERT INTO campaigns (title, category, description, target_amount, deadline, status, location, image_key, image_url, image_urls, unit_cost, unit_label, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -150,9 +150,9 @@ router.post('/', authenticate, authorize('admin'), validate(campaignSchema), (re
     );
 
   const campaign = hydrateCampaign(
-    db.prepare('SELECT * FROM campaigns WHERE id = ?').get(info.lastInsertRowid)
+    await db.prepare('SELECT * FROM campaigns WHERE id = ?').get(info.lastInsertRowid)
   );
-  logAudit({
+  await logAudit({
     userId: req.user.id,
     userRole: req.user.role,
     action: 'CAMPAIGN_CREATED',
@@ -161,13 +161,13 @@ router.post('/', authenticate, authorize('admin'), validate(campaignSchema), (re
     details: `Created campaign "${campaign.title}" (goal ${campaign.target_amount})`,
   });
   res.status(201).json({ campaign });
-});
+}));
 
 // Update campaign (Admin only — FR-2.1)
-router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), (req, res) => {
+router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), asyncHandler(async (req, res) => {
   const db = getDb();
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+  const existing = await db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Campaign not found.' });
 
   const d = req.validated;
@@ -175,7 +175,7 @@ router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), (
   const imageList = resolveImageList(d);
   const coverUrl = imageList[0] || '';
 
-  db.prepare(
+  await db.prepare(
     `UPDATE campaigns
      SET title = ?, category = ?, description = ?, target_amount = ?, deadline = ?,
          status = ?, location = ?, image_key = ?, image_url = ?, image_urls = ?, unit_cost = ?, unit_label = ?,
@@ -197,8 +197,8 @@ router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), (
     id
   );
 
-  const campaign = hydrateCampaign(db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id));
-  logAudit({
+  const campaign = hydrateCampaign(await db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id));
+  await logAudit({
     userId: req.user.id,
     userRole: req.user.role,
     action: 'CAMPAIGN_UPDATED',
@@ -207,22 +207,22 @@ router.put('/:id', authenticate, authorize('admin'), validate(campaignSchema), (
     details: `Updated campaign "${campaign.title}"`,
   });
   res.json({ campaign });
-});
+}));
 
 // Quick status toggle: active / paused / closed (Admin only — FR-2.1)
-router.patch('/:id/status', authenticate, authorize('admin'), validate(statusSchema), (req, res) => {
+router.patch('/:id/status', authenticate, authorize('admin'), validate(statusSchema), asyncHandler(async (req, res) => {
   const db = getDb();
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT id, title FROM campaigns WHERE id = ?').get(id);
+  const existing = await db.prepare('SELECT id, title FROM campaigns WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Campaign not found.' });
 
-  db.prepare(`UPDATE campaigns SET status = ?, updated_at = datetime('now') WHERE id = ?`).run(
+  await db.prepare(`UPDATE campaigns SET status = ?, updated_at = datetime('now') WHERE id = ?`).run(
     req.validated.status,
     id
   );
-  const campaign = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
+  const campaign = await db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id);
 
-  logAudit({
+  await logAudit({
     userId: req.user.id,
     userRole: req.user.role,
     action: 'CAMPAIGN_STATUS_CHANGED',
@@ -231,7 +231,7 @@ router.patch('/:id/status', authenticate, authorize('admin'), validate(statusSch
     details: `Campaign "${existing.title}" marked ${req.validated.status}`,
   });
   res.json({ campaign });
-});
+}));
 
 // Post public fund utilization update for a campaign (Admin / Staff)
 router.post(
@@ -239,13 +239,13 @@ router.post(
   authenticate,
   authorize('admin', 'staff'),
   validate(updatePostSchema),
-  (req, res) => {
+  asyncHandler(async (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
-    const existing = db.prepare('SELECT id, title FROM campaigns WHERE id = ?').get(id);
+    const existing = await db.prepare('SELECT id, title FROM campaigns WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: 'Campaign not found.' });
 
-    const info = db
+    const info = await db
       .prepare(
         `INSERT INTO campaign_updates (campaign_id, title, summary, amount_deployed, posted_by)
          VALUES (?, ?, ?, ?, ?)`
@@ -258,11 +258,11 @@ router.post(
         req.user.id
       );
 
-    const update = db
+    const update = await db
       .prepare('SELECT * FROM campaign_updates WHERE id = ?')
       .get(info.lastInsertRowid);
 
-    logAudit({
+    await logAudit({
       userId: req.user.id,
       userRole: req.user.role,
       action: 'IMPACT_UPDATE_POSTED',
@@ -272,19 +272,19 @@ router.post(
     });
 
     res.status(201).json({ update });
-  }
+  })
 );
 
 // Delete campaign only if no donations are linked (protects financial ledger traceability)
-router.delete('/:id', authenticate, authorize('admin'), (req, res) => {
+router.delete('/:id', authenticate, authorize('admin'), asyncHandler(async (req, res) => {
   const db = getDb();
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT id, title FROM campaigns WHERE id = ?').get(id);
+  const existing = await db.prepare('SELECT id, title FROM campaigns WHERE id = ?').get(id);
   if (!existing) return res.status(404).json({ error: 'Campaign not found.' });
 
-  const donationCount = db
-    .prepare('SELECT COUNT(*) AS cnt FROM donations WHERE campaign_id = ?')
-    .get(id).cnt;
+  const donationCount = Number(
+    (await db.prepare('SELECT COUNT(*) AS cnt FROM donations WHERE campaign_id = ?').get(id)).cnt
+  );
   if (donationCount > 0) {
     return res.status(409).json({
       error:
@@ -292,8 +292,8 @@ router.delete('/:id', authenticate, authorize('admin'), (req, res) => {
     });
   }
 
-  db.prepare('DELETE FROM campaigns WHERE id = ?').run(id);
-  logAudit({
+  await db.prepare('DELETE FROM campaigns WHERE id = ?').run(id);
+  await logAudit({
     userId: req.user.id,
     userRole: req.user.role,
     action: 'CAMPAIGN_DELETED',
@@ -302,6 +302,6 @@ router.delete('/:id', authenticate, authorize('admin'), (req, res) => {
     details: `Deleted campaign "${existing.title}" (no linked donations)`,
   });
   res.json({ message: 'Campaign deleted.' });
-});
+}));
 
 export default router;
