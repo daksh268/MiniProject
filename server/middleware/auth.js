@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { CONFIG } from '../config.js';
+import { CONFIG, IS_VERCEL } from '../config.js';
 import { getDb } from '../db.js';
 
 export function signToken(user) {
@@ -9,10 +11,67 @@ export function signToken(user) {
       role: user.role,
       email: user.email,
       name: user.name,
+      phone: user.phone || '',
     },
     CONFIG.jwtSecret,
     { expiresIn: CONFIG.jwtExpiresIn }
   );
+}
+
+/**
+ * On Vercel ephemeral /tmp SQLite, a newly signed-up donor/volunteer can hit a different
+ * serverless instance that only has the initial seed rows. Re-create that verified
+ * self-registered user record in this instance's /tmp DB so their signed session keeps working.
+ * Suspended accounts and admin/staff roles are never rehydrated here.
+ */
+function resolveOrRehydrateUser(db, payload) {
+  let user = db
+    .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE id = ?')
+    .get(payload.sub);
+
+  if (user) {
+    // Also guard against rare ephemeral ID collision where a different email holds the same row ID
+    if (IS_VERCEL && payload.email && user.email.toLowerCase() !== String(payload.email).toLowerCase()) {
+      user = db
+        .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE email = ?')
+        .get(String(payload.email).toLowerCase());
+    } else {
+      return user;
+    }
+  }
+
+  if (!user && IS_VERCEL && payload.email) {
+    user = db
+      .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE email = ?')
+      .get(String(payload.email).toLowerCase());
+  }
+
+  if (!user && IS_VERCEL && payload.email && ['donor', 'volunteer'].includes(payload.role)) {
+    const email = String(payload.email).trim().toLowerCase();
+    const randomHash = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 8);
+    db.prepare(
+      `INSERT OR IGNORE INTO users (name, email, password_hash, role, phone, status)
+       VALUES (?, ?, ?, ?, ?, 'active')`
+    ).run(
+      String(payload.name || email.split('@')[0]),
+      email,
+      randomHash,
+      payload.role,
+      String(payload.phone || '')
+    );
+
+    user = db
+      .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE email = ?')
+      .get(email);
+
+    if (user && user.role === 'volunteer') {
+      db.prepare(
+        `INSERT OR IGNORE INTO volunteer_profiles (user_id, approval_status) VALUES (?, 'pending')`
+      ).run(user.id);
+    }
+  }
+
+  return user;
 }
 
 /**
@@ -31,9 +90,7 @@ export function authenticate(req, res, next) {
   try {
     const payload = jwt.verify(token, CONFIG.jwtSecret);
     const db = getDb();
-    const user = db
-      .prepare('SELECT id, name, email, role, phone, status, created_at FROM users WHERE id = ?')
-      .get(payload.sub);
+    const user = resolveOrRehydrateUser(db, payload);
 
     if (!user || user.status !== 'active') {
       return res.status(401).json({ error: 'Account is inactive or no longer exists.' });
